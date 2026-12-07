@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.19)
+project(Galvo_PC LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTORCC ON)
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+
+find_package(Qt6 6.6.3 EXACT REQUIRED COMPONENTS Core Widgets)
+set(QT_VERSION_MAJOR 6)
+
+qt_standard_project_setup()
+add_subdirectory(third_party/ElaWidgetTools)
+
+qt_add_executable(Galvo_PC
+    WIN32 MACOSX_BUNDLE
+    main.cpp
+    mainwindow.cpp
+    mainwindow.h
+)
+
+target_link_libraries(Galvo_PC
+    PRIVATE
+        Qt::Core
+        Qt::Widgets
+        Ela::WidgetTools
+)
+
+add_custom_command(TARGET Galvo_PC POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:ElaWidgetTools> $<TARGET_FILE_DIR:Galvo_PC>
+)
+
+install(TARGETS Galvo_PC
+    BUNDLE  DESTINATION .
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+
+qt_generate_deploy_app_script(
+    TARGET Galvo_PC
+    OUTPUT_SCRIPT deploy_script
+    NO_UNSUPPORTED_PLATFORM_ERROR
+)
+install(SCRIPT ${deploy_script})

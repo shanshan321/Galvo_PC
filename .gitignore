@@ -1,0 +1,40 @@
+# Out-of-source CMake / Qt Creator builds
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/Install/
+
+# Local IDE settings and machine-specific presets
+/.qtcreator/
+/.vs/
+CMakeUserPresets.json
+*.user
+*.user.*
+
+# In-source build artifacts
+CMakeCache.txt
+CMakeFiles/
+Testing/
+cmake_install.cmake
+compile_commands.json
+*_autogen/
+.ninja_deps
+.ninja_log
+build.ninja
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# Local diagnostics and sensitive local configuration
+*.log
+*.dmp
+.env
+.env.*
+!.env.example
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
