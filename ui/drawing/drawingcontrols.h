@@ -16,6 +16,9 @@ class DrawingControls : public QFrame
 public:
     explicit DrawingControls(QWidget* parent = nullptr);
 
+    int drawingMode() const;
+    void adjustBrightness(int delta);
+    void toggleLaser();
     int patternIndex() const;
     int targetFps() const;
     int amplitudePercent() const;
@@ -25,12 +28,14 @@ public:
 signals:
     void scanParametersChanged();
     void examplePatternSelected(bool selected);
+    void drawingModeChanged(int mode);
     void generateRequested();
     void scanRequested();
     void laserRequested(bool enabled);
     void brightnessChanged(int percent);
 
 private:
+    ElaComboBox* drawingType_;
     ElaComboBox* pattern_;
     ElaSpinBox* targetFps_;
     ElaSpinBox* amplitude_;

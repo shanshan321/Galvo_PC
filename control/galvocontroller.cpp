@@ -219,3 +219,9 @@ void GalvoController::closePort(bool stopSubmitted, const QString& status)
     emit stateChanged();
     emit disconnected(stopSubmitted);
 }
+
+void GalvoController::sendPosition(GalvoProtocol::Point point)
+{
+    if (isOpen() && !isBusy() && !isDisconnecting())
+        send(Transfer::Scan, GalvoProtocol::coordinates({point}), QString());
+}

@@ -35,6 +35,11 @@ private:
     TrajectoryPreview* preview_;
     DrawingControls* controls_;
     QVector<GalvoProtocol::Point> points_;
+    GalvoProtocol::Point manualPoint_{GalvoProtocol::Center, GalvoProtocol::Center};
+    bool positionPending_ = false;
+    bool brightnessPending_ = false;
+    bool laserPending_ = false;
+    bool desiredLaser_ = false;
 };
 
 #endif // GALVO_DRAWINGPAGE_H

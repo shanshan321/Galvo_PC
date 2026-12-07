@@ -5,6 +5,10 @@
 #include "ElaToolButton.h"
 
 #include <QHBoxLayout>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <QKeyEvent>
+#include <QFocusEvent>
 #include <QPainter>
 #include <QPolygonF>
 #include <QtMath>
@@ -13,6 +17,19 @@ TrajectoryPreview::TrajectoryPreview(QWidget* parent)
     : QWidget(parent)
 {
     setMinimumSize(320, 260);
+    setFocusPolicy(Qt::StrongFocus);
+    manualTimer_.setInterval(10);
+    manualTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&manualTimer_, &QTimer::timeout, this, [this] {
+        const int dx = heldKeys_.contains(Qt::Key_Right) - heldKeys_.contains(Qt::Key_Left);
+        const int dy = heldKeys_.contains(Qt::Key_Up) - heldKeys_.contains(Qt::Key_Down);
+        if (dx || dy) moveTarget(target_ + QPointF(dx, dy) * qMax(1.0, limit_ / 100.0));
+        if (positionPending_) {
+            positionPending_ = false;
+            emit positionRequested(GalvoProtocol::Center + qRound(target_.x()),
+                                   GalvoProtocol::Center + qRound(target_.y()));
+        }
+    });
     setAccessibleName(QStringLiteral("轨迹预览"));
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
     scanAnimation_.setDuration(1000);
@@ -116,6 +133,16 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
                      QStringLiteral("X"));
     painter.drawText(QRectF(3, origin.y() - 9, 15, 18), Qt::AlignCenter, QStringLiteral("Y"));
 
+    if (manual_) {
+        painter.setClipRect(plot);
+        const QPointF marker = origin + QPointF(target_.x(), -target_.y())
+                             * (pixelsPerUnit / GalvoProtocol::SmallCircleRadius);
+        painter.setPen(QPen(trace, 2));
+        painter.drawEllipse(marker, 5, 5);
+        painter.drawLine(marker - QPointF(9, 0), marker + QPointF(9, 0));
+        painter.drawLine(marker - QPointF(0, 9), marker + QPointF(0, 9));
+        return;
+    }
     if (points_.isEmpty()) {
         return;
     }
@@ -160,4 +187,124 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
         painter.setBrush(dark ? QColor("#F5FAFF") : QColor("#233849"));
         painter.drawEllipse(visiblePath.last(), 3.5, 3.5);
     }
+}
+
+void TrajectoryPreview::setManualMode(bool enabled, int amplitude)
+{
+    manual_ = enabled;
+    limit_ = qRound(GalvoProtocol::SmallCircleRadius * amplitude / 100.0);
+    heldKeys_.clear();
+    dragging_ = false;
+    positionPending_ = false;
+    if (enabled) {
+        manualTimer_.start();
+        moveTarget(target_);
+        setToolTip(QStringLiteral("左键拖动，右键/空格开关激光，滚轮/+/-调亮度，方向键移动，Esc关光回中"));
+    } else {
+        manualTimer_.stop();
+        setToolTip(QString());
+    }
+    update();
+}
+void TrajectoryPreview::resetPosition()
+{
+    heldKeys_.clear();
+    dragging_ = false;
+    target_ = {};
+    positionPending_ = false;
+    update();
+}
+void TrajectoryPreview::moveTarget(QPointF point)
+{
+    target_ = {qBound(-double(limit_), point.x(), double(limit_)),
+               qBound(-double(limit_), point.y(), double(limit_))};
+    positionPending_ = true;
+    update();
+}
+void TrajectoryPreview::dragTo(QPointF pixel)
+{
+    const QRectF plot = QRectF(rect()).adjusted(53, 23, -23, -56);
+    const double scale = qMin(plot.width(), plot.height()) * 0.45 * zoom_ / GalvoProtocol::SmallCircleRadius;
+    const QPointF offset = pixel - plot.center();
+    moveTarget({offset.x() / scale, -offset.y() / scale});
+}
+void TrajectoryPreview::mousePressEvent(QMouseEvent* event)
+{
+    if (!manual_ || !QRectF(rect()).adjusted(53, 23, -23, -56).contains(event->position())) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    setFocus(Qt::MouseFocusReason);
+    if (event->button() == Qt::RightButton) emit laserToggleRequested();
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = true;
+        dragTo(event->position());
+    }
+    event->accept();
+}
+void TrajectoryPreview::mouseMoveEvent(QMouseEvent* event)
+{
+    if (manual_ && dragging_ && (event->buttons() & Qt::LeftButton)) {
+        dragTo(event->position());
+        event->accept();
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+void TrajectoryPreview::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) dragging_ = false;
+    QWidget::mouseReleaseEvent(event);
+}
+void TrajectoryPreview::wheelEvent(QWheelEvent* event)
+{
+    if (!manual_) {
+        QWidget::wheelEvent(event);
+        return;
+    }
+    wheelRemainder_ += event->angleDelta().y();
+    const int steps = wheelRemainder_ / 120;
+    wheelRemainder_ %= 120;
+    if (steps) emit brightnessRequested(steps);
+    event->accept();
+}
+void TrajectoryPreview::keyPressEvent(QKeyEvent* event)
+{
+    if (!manual_) {
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    switch (event->key()) {
+    case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down:
+        heldKeys_.insert(event->key());
+        break;
+    case Qt::Key_Plus: case Qt::Key_Equal:
+        emit brightnessRequested(1);
+        break;
+    case Qt::Key_Minus:
+        emit brightnessRequested(-1);
+        break;
+    case Qt::Key_Space:
+        if (!event->isAutoRepeat()) emit laserToggleRequested();
+        break;
+    case Qt::Key_Escape:
+        resetPosition();
+        emit stopRequested();
+        break;
+    default:
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    event->accept();
+}
+void TrajectoryPreview::keyReleaseEvent(QKeyEvent* event)
+{
+    if (!event->isAutoRepeat()) heldKeys_.remove(event->key());
+    QWidget::keyReleaseEvent(event);
+}
+void TrajectoryPreview::focusOutEvent(QFocusEvent* event)
+{
+    heldKeys_.clear();
+    dragging_ = false;
+    QWidget::focusOutEvent(event);
 }

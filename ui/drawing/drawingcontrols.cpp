@@ -107,9 +107,11 @@ DrawingControls::DrawingControls(QWidget* parent)
     layout->addWidget(typeDivider);
     layout->addWidget(sectionTitle(QStringLiteral("绘制类型"), this));
 
-    auto* drawingType = new ElaComboBox(this);
+    drawingType_ = new ElaComboBox(this);
+    auto* drawingType = drawingType_;
     drawingType->addItems({QStringLiteral("示例图案"), QStringLiteral("键鼠轨迹"),
-                           QStringLiteral("静态图片"), QStringLiteral("动态画面")});
+                           QStringLiteral("手绘图案"), QStringLiteral("静态图片"),
+                           QStringLiteral("动态画面")});
     drawingType->setAccessibleName(QStringLiteral("绘制类型"));
     drawingType->setFixedSize(126, 32);
     pattern_ = new ElaComboBox(this);
@@ -133,6 +135,7 @@ DrawingControls::DrawingControls(QWidget* parent)
         pattern->setVisible(showExample);
         generate->setEnabled(showExample);
         emit examplePatternSelected(showExample);
+        emit drawingModeChanged(index);
     });
     connect(generate, &ElaPushButton::clicked, this, &DrawingControls::generateRequested);
     connect(send_, &ElaPushButton::clicked, this, &DrawingControls::scanRequested);
@@ -141,7 +144,6 @@ DrawingControls::DrawingControls(QWidget* parent)
 
     layout->addStretch();
     layout->addLayout(actions);
-    layout->addStretch();
 }
 
 int DrawingControls::targetFps() const
@@ -172,3 +174,13 @@ void DrawingControls::setDeviceState(bool connected, bool busy, bool laserEnable
 
 int DrawingControls::patternIndex() const { return pattern_->currentIndex(); }
 
+
+int DrawingControls::drawingMode() const { return drawingType_->currentIndex(); }
+void DrawingControls::adjustBrightness(int delta)
+{
+    if (brightness_->isEnabled()) brightness_->setValue(qBound(0, brightness_->value() + delta, 100));
+}
+void DrawingControls::toggleLaser()
+{
+    if (laserSwitch_->isEnabled()) laserSwitch_->setIsToggled(!laserSwitch_->getIsToggled());
+}

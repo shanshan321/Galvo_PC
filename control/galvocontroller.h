@@ -21,6 +21,7 @@ public:
     bool isLaserEnabled() const;
 
     void openPort(const QString& portName, int brightnessPercent);
+    void sendPosition(GalvoProtocol::Point point);
     void sendScan(const QVector<GalvoProtocol::Point>& points);
     void setLaserEnabled(bool enabled);
     void setBrightness(int percent);

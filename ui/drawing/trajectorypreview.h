@@ -5,19 +5,46 @@
 
 #include <QVariantAnimation>
 #include <QWidget>
+#include <QTimer>
+#include <QSet>
 
 class TrajectoryPreview : public QWidget
 {
+    Q_OBJECT
 public:
     explicit TrajectoryPreview(QWidget* parent = nullptr);
     void setPoints(const QVector<GalvoProtocol::Point>& points);
     void animateScanPath();
+    void setManualMode(bool enabled, int amplitude);
+    void resetPosition();
+signals:
+    void positionRequested(quint16 x, quint16 y);
+    void brightnessRequested(int delta);
+    void laserToggleRequested();
+    void stopRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
     void setZoom(qreal zoom);
+    void moveTarget(QPointF point);
+    void dragTo(QPointF pixel);
+    bool manual_ = false;
+    bool dragging_ = false;
+    int limit_ = 205;
+    int wheelRemainder_ = 0;
+    QPointF target_;
+    QSet<int> heldKeys_;
+    QTimer manualTimer_;
+    bool positionPending_ = false;
 
     qreal zoom_ = 1.0;
     bool showScanPath_ = false;
