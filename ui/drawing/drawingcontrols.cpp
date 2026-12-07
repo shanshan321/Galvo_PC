@@ -1,5 +1,7 @@
 #include "drawingcontrols.h"
+#include "control/galvoprotocol.h"
 
+#include "ElaComboBox.h"
 #include "ElaPushButton.h"
 #include "ElaSlider.h"
 #include "ElaSpinBox.h"
@@ -8,11 +10,11 @@
 
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
-#include <QtMath>
 
 namespace {
-constexpr double NominalPointsPerSecond = 25000.0;
+constexpr int ScanInputWidth = 160;
 
 ElaText* sectionTitle(const QString& label, QWidget* parent)
 {
@@ -43,25 +45,32 @@ DrawingControls::DrawingControls(QWidget* parent)
     layout->addWidget(sectionTitle(QStringLiteral("激光控制"), this));
 
     auto* laser = parameterForm();
-    auto* laserSwitch = new ElaToggleSwitch(this);
-    laserSwitch->setAccessibleName(QStringLiteral("激光开关"));
-    laserSwitch->setEnabled(false);
-    laser->addRow(new ElaText(QStringLiteral("激光开关"), 14, this), laserSwitch);
+    laserSwitch_ = new ElaToggleSwitch(this);
+    laserSwitch_->setAccessibleName(QStringLiteral("激光开关"));
+    laserSwitch_->setToolTip(QStringLiteral("显示上位机发送的开关状态，设备无回执"));
+    laserSwitch_->setEnabled(false);
+    laser->addRow(new ElaText(QStringLiteral("激光开关"), 14, this), laserSwitch_);
+    connect(laserSwitch_, &ElaToggleSwitch::toggled, this, &DrawingControls::laserRequested);
 
     auto* brightnessRow = new QHBoxLayout;
-    auto* brightness = new ElaSlider(Qt::Horizontal, this);
-    brightness->setAccessibleName(QStringLiteral("亮度"));
-    brightness->setRange(0, 100);
-    brightness->setValue(10);
+    brightness_ = new ElaSlider(Qt::Horizontal, this);
+    brightness_->setAccessibleName(QStringLiteral("亮度"));
+    brightness_->setToolTip(QStringLiteral("设置激光 PWM 占空比"));
+    brightness_->setRange(0, 100);
+    brightness_->setValue(10);
+    brightness_->setTracking(false);
     auto* brightnessValue = new ElaText(QStringLiteral("10%"), 14, this);
     brightnessValue->setFixedWidth(39);
     brightnessValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    brightnessRow->addWidget(brightness, 1);
+    brightnessRow->addWidget(brightness_, 1);
     brightnessRow->addWidget(brightnessValue);
     laser->addRow(new ElaText(QStringLiteral("亮度"), 14, this), brightnessRow);
-    connect(brightness, &ElaSlider::valueChanged, brightnessValue, [brightnessValue](int value) {
+    const auto showBrightness = [brightnessValue](int value) {
         brightnessValue->setText(QString::number(value) + QLatin1Char('%'));
-    });
+    };
+    connect(brightness_, &ElaSlider::sliderMoved, brightnessValue, showBrightness);
+    connect(brightness_, &ElaSlider::valueChanged, brightnessValue, showBrightness);
+    connect(brightness_, &ElaSlider::valueChanged, this, &DrawingControls::brightnessChanged);
     layout->addLayout(laser);
 
     auto* divider = new QFrame(this);
@@ -71,43 +80,90 @@ DrawingControls::DrawingControls(QWidget* parent)
     layout->addWidget(sectionTitle(QStringLiteral("扫描参数"), this));
     auto* scan = parameterForm();
 
-    auto* targetFps = new ElaSpinBox(this);
-    targetFps->setAccessibleName(QStringLiteral("目标帧率"));
-    targetFps->setRange(1, 120);
-    targetFps->setSuffix(QStringLiteral(" FPS"));
-    targetFps->setValue(30);
-    auto* pointCount = new ElaText(this);
-    pointCount->setTextPixelSize(14);
-    auto* estimatedFps = new ElaText(this);
-    estimatedFps->setTextPixelSize(14);
-    auto* amplitude = new ElaSpinBox(this);
-    amplitude->setAccessibleName(QStringLiteral("扫描幅度"));
-    amplitude->setRange(1, 100);
-    amplitude->setSuffix(QStringLiteral("%"));
-    amplitude->setValue(20);
+    targetFps_ = new ElaSpinBox(this);
+    targetFps_->setFixedWidth(ScanInputWidth);
+    targetFps_->setAccessibleName(QStringLiteral("目标帧率"));
+    targetFps_->setRange(1, 120);
+    targetFps_->setSuffix(QStringLiteral(" FPS"));
+    targetFps_->setValue(30);
+    amplitude_ = new ElaSpinBox(this);
+    amplitude_->setFixedWidth(ScanInputWidth);
+    amplitude_->setAccessibleName(QStringLiteral("扫描幅度"));
+    amplitude_->setToolTip(QStringLiteral("100% 对应协议小圆的半径 %1 个 DAC 码")
+                               .arg(GalvoProtocol::SmallCircleRadius));
+    amplitude_->setRange(1, 100);
+    amplitude_->setSuffix(QStringLiteral("%"));
+    amplitude_->setValue(20);
 
-    scan->addRow(new ElaText(QStringLiteral("目标帧率"), 14, this), targetFps);
-    scan->addRow(new ElaText(QStringLiteral("每帧点数"), 14, this), pointCount);
-    scan->addRow(new ElaText(QStringLiteral("预计帧率"), 14, this), estimatedFps);
-    scan->addRow(new ElaText(QStringLiteral("扫描幅度"), 14, this), amplitude);
-    const auto updatePreviewMetrics = [pointCount, estimatedFps](int fps) {
-        const int points = qRound(NominalPointsPerSecond / fps);
-        pointCount->setText(QString::number(points));
-        estimatedFps->setText(QStringLiteral("%1 FPS").arg(NominalPointsPerSecond / points, 0, 'f', 1));
-    };
-    connect(targetFps, &ElaSpinBox::valueChanged, this, updatePreviewMetrics);
-    updatePreviewMetrics(targetFps->value());
+    scan->addRow(new ElaText(QStringLiteral("目标帧率"), 14, this), targetFps_);
+    scan->addRow(new ElaText(QStringLiteral("扫描幅度"), 14, this), amplitude_);
+    connect(targetFps_, &ElaSpinBox::valueChanged, this, &DrawingControls::scanParametersChanged);
+    connect(amplitude_, &ElaSpinBox::valueChanged, this, &DrawingControls::scanParametersChanged);
     layout->addLayout(scan);
+
+    auto* typeDivider = new QFrame(this);
+    typeDivider->setObjectName(QStringLiteral("drawingDivider"));
+    typeDivider->setFixedHeight(1);
+    layout->addWidget(typeDivider);
+    layout->addWidget(sectionTitle(QStringLiteral("绘制类型"), this));
+
+    auto* drawingType = new ElaComboBox(this);
+    drawingType->addItems({QStringLiteral("示例图案"), QStringLiteral("键鼠轨迹"),
+                           QStringLiteral("静态图片"), QStringLiteral("动态画面")});
+    drawingType->setAccessibleName(QStringLiteral("绘制类型"));
+    drawingType->setFixedSize(126, 32);
+    auto* pattern = new ElaComboBox(this);
+    pattern->addItem(QStringLiteral("小圆"));
+    pattern->setAccessibleName(QStringLiteral("示例图案"));
+    pattern->setFixedSize(106, 32);
+    auto* typeRow = new QHBoxLayout;
+    typeRow->addWidget(drawingType);
+    typeRow->addWidget(pattern);
+    typeRow->addStretch();
+    layout->addLayout(typeRow);
 
     auto* actions = new QHBoxLayout;
     auto* generate = new ElaPushButton(QStringLiteral("生成轨迹"), this);
-    generate->setEnabled(false);
-    auto* send = new ElaPushButton(QStringLiteral("发送扫描"), this);
-    send->setEnabled(false);
+    send_ = new ElaPushButton(QStringLiteral("发送扫描"), this);
+    send_->setEnabled(false);
+    connect(drawingType, &ElaComboBox::currentIndexChanged, this, [this, pattern, generate](int index) {
+        const bool showExample = index == 0;
+        pattern->setVisible(showExample);
+        generate->setEnabled(showExample);
+        emit examplePatternSelected(showExample);
+    });
+    connect(generate, &ElaPushButton::clicked, this, &DrawingControls::generateRequested);
+    connect(send_, &ElaPushButton::clicked, this, &DrawingControls::scanRequested);
     actions->addWidget(generate, 1);
-    actions->addWidget(send, 1);
+    actions->addWidget(send_, 1);
 
     layout->addStretch();
     layout->addLayout(actions);
     layout->addStretch();
+}
+
+int DrawingControls::targetFps() const
+{
+    return targetFps_->value();
+}
+
+int DrawingControls::amplitudePercent() const
+{
+    return amplitude_->value();
+}
+
+int DrawingControls::brightnessPercent() const
+{
+    return brightness_->value();
+}
+
+void DrawingControls::setDeviceState(bool connected, bool busy, bool laserEnabled, bool hasTrajectory)
+{
+    laserSwitch_->setEnabled(connected && !busy);
+    brightness_->setEnabled(!busy);
+    send_->setEnabled(connected && !busy && hasTrajectory);
+    if (!busy) {
+        const QSignalBlocker blocker(laserSwitch_);
+        laserSwitch_->setIsToggled(laserEnabled);
+    }
 }

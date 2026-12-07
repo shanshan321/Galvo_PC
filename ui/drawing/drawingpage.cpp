@@ -1,18 +1,18 @@
 #include "drawingpage.h"
 #include "drawingcontrols.h"
 #include "trajectorypreview.h"
+#include "control/galvocontroller.h"
 
 #include "ElaComboBox.h"
-#include "ElaMenu.h"
 #include "ElaPushButton.h"
 #include "ElaText.h"
 #include "ElaTheme.h"
 #include "ElaToolButton.h"
 
-#include <QAction>
-#include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QSerialPortInfo>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace {
@@ -27,101 +27,6 @@ ElaToolButton* makeToolButton(ElaIconType::IconName icon, const QString& name, Q
     return button;
 }
 
-QWidget* createToolbar(QWidget* parent)
-{
-    auto* toolbar = new QWidget(parent);
-    auto* layout = new QHBoxLayout(toolbar);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-
-    auto* title = new ElaText(QStringLiteral("画图模式"), 16, toolbar);
-    title->setIsBold(true);
-    auto* ports = new ElaComboBox(toolbar);
-    ports->addItem(QStringLiteral("选择 COM 口"));
-    ports->setAccessibleName(QStringLiteral("串口"));
-    ports->setFixedSize(150, 34);
-    ports->setEnabled(false);
-    auto* refresh = makeToolButton(ElaIconType::ArrowRotateRight, QStringLiteral("刷新串口"), toolbar);
-    refresh->setEnabled(false);
-    auto* connect = new ElaPushButton(QStringLiteral("连接"), toolbar);
-    connect->setFixedSize(80, 34);
-    connect->setEnabled(false);
-
-    auto* stop = new ElaPushButton(QStringLiteral("停止扫描"), toolbar);
-    stop->setFixedSize(100, 34);
-    stop->setEnabled(false);
-    auto* settings = makeToolButton(ElaIconType::GearComplex, QStringLiteral("设置"), toolbar);
-    auto* menu = new ElaMenu(settings);
-    auto* themeAction = menu->addAction(QStringLiteral("切换深色 / 浅色主题"));
-    QObject::connect(themeAction, &QAction::triggered, menu, [] {
-        const auto theme = eTheme->getThemeMode();
-        eTheme->setThemeMode(theme == ElaThemeType::Dark ? ElaThemeType::Light : ElaThemeType::Dark);
-    });
-    settings->setMenu(menu);
-
-    layout->addWidget(title);
-    layout->addSpacing(10);
-    layout->addWidget(ports);
-    layout->addWidget(refresh);
-    layout->addWidget(connect);
-    layout->addStretch();
-    layout->addWidget(stop);
-    layout->addWidget(settings);
-    return toolbar;
-}
-
-QFrame* createPreviewPanel(QWidget* parent)
-{
-    auto* panel = new QFrame(parent);
-    panel->setObjectName(QStringLiteral("drawingPanel"));
-    auto* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(1, 1, 1, 1);
-    layout->setSpacing(0);
-
-    auto* toolbar = new QHBoxLayout;
-    toolbar->setContentsMargins(12, 10, 12, 10);
-    toolbar->setSpacing(8);
-    auto* importImage = new ElaPushButton(QStringLiteral("导入图片"), panel);
-    importImage->setFixedSize(104, 32);
-    importImage->setEnabled(false);
-    auto* pattern = new ElaComboBox(panel);
-    pattern->addItem(QStringLiteral("小圆"));
-    pattern->setAccessibleName(QStringLiteral("测试图形"));
-    pattern->setFixedSize(106, 32);
-
-    auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
-    original->setFixedSize(62, 32);
-    original->setEnabled(false);
-    auto* trajectory = new ElaPushButton(QStringLiteral("扫描轨迹"), panel);
-    trajectory->setFixedSize(96, 32);
-    auto* views = new QButtonGroup(panel);
-    for (auto* button : {original, trajectory}) {
-        button->setCheckable(true);
-        views->addButton(button);
-        QObject::connect(button, &ElaPushButton::toggled, button, [button](bool checked) {
-            const auto role = checked ? ElaThemeType::BasicHover : ElaThemeType::BasicBase;
-            button->setLightDefaultColor(eTheme->getThemeColor(ElaThemeType::Light, role));
-            button->setDarkDefaultColor(eTheme->getThemeColor(ElaThemeType::Dark, role));
-            button->update();
-        });
-    }
-    trajectory->setChecked(true);
-
-    toolbar->addWidget(importImage);
-    toolbar->addWidget(pattern);
-    toolbar->addStretch();
-    toolbar->addWidget(original);
-    toolbar->addWidget(trajectory);
-    layout->addLayout(toolbar);
-
-    auto* divider = new QFrame(panel);
-    divider->setObjectName(QStringLiteral("drawingDivider"));
-    divider->setFixedHeight(1);
-    layout->addWidget(divider);
-    layout->addWidget(new TrajectoryPreview(panel), 1);
-    return panel;
-}
-
 void applyTheme(QWidget* page, ElaThemeType::ThemeMode theme)
 {
     const bool dark = theme == ElaThemeType::Dark;
@@ -133,22 +38,184 @@ void applyTheme(QWidget* page, ElaThemeType::ThemeMode theme)
 }
 }
 
-DrawingPage::DrawingPage(QWidget* parent)
-    : QWidget(parent)
+QWidget* DrawingPage::createToolbar()
+{
+    auto* toolbar = new QWidget(this);
+    auto* layout = new QHBoxLayout(toolbar);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+
+    auto* title = new ElaText(QStringLiteral("画图模式"), 16, toolbar);
+    title->setIsBold(true);
+    ports_ = new ElaComboBox(toolbar);
+    ports_->setAccessibleName(QStringLiteral("串口"));
+    ports_->setToolTip(QStringLiteral("选择 GalvoBridge 的应用 USB CDC 串口"));
+    ports_->setFixedSize(150, 34);
+    refresh_ = makeToolButton(ElaIconType::ArrowRotateRight, QStringLiteral("刷新串口"), toolbar);
+    connectButton_ = new ElaPushButton(QStringLiteral("连接"), toolbar);
+    connectButton_->setFixedSize(80, 34);
+
+    stop_ = new ElaPushButton(QStringLiteral("停止扫描"), toolbar);
+    stop_->setFixedSize(100, 34);
+
+    layout->addWidget(title);
+    layout->addSpacing(10);
+    layout->addWidget(ports_);
+    layout->addWidget(refresh_);
+    layout->addWidget(connectButton_);
+    layout->addStretch();
+    layout->addWidget(stop_);
+    return toolbar;
+}
+
+QFrame* DrawingPage::createPreviewPanel()
+{
+    auto* panel = new QFrame(this);
+    panel->setObjectName(QStringLiteral("drawingPanel"));
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(1, 1, 1, 1);
+    layout->setSpacing(0);
+
+    auto* toolbar = new QHBoxLayout;
+    toolbar->setContentsMargins(12, 10, 12, 10);
+    toolbar->setSpacing(8);
+    auto* pointCount = new ElaText(panel);
+    pointCount->setTextPixelSize(14);
+    auto* estimatedFps = new ElaText(panel);
+    estimatedFps->setTextPixelSize(14);
+    const auto updatePreviewMetrics = [controls = controls_, pointCount, estimatedFps] {
+        const int points = GalvoProtocol::pointsForFps(controls->targetFps());
+        const double fpsEstimate = double(GalvoProtocol::PointsPerSecond) / points;
+        pointCount->setText(QStringLiteral("每帧点数  %1").arg(points));
+        estimatedFps->setText(QStringLiteral("预计帧率  %1 FPS").arg(fpsEstimate, 0, 'f', 1));
+    };
+    connect(controls_, &DrawingControls::scanParametersChanged, panel, updatePreviewMetrics);
+    updatePreviewMetrics();
+
+    auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
+    original->setFixedSize(62, 32);
+    original->setEnabled(false);
+    scanPathButton_ = new ElaPushButton(QStringLiteral("扫描轨迹"), panel);
+    scanPathButton_->setFixedSize(96, 32);
+    scanPathButton_->setCheckable(true);
+    scanPathButton_->setEnabled(false);
+
+    toolbar->addWidget(pointCount);
+    toolbar->addSpacing(10);
+    toolbar->addWidget(estimatedFps);
+    toolbar->addStretch();
+    toolbar->addWidget(original);
+    toolbar->addWidget(scanPathButton_);
+    layout->addLayout(toolbar);
+
+    auto* divider = new QFrame(panel);
+    divider->setObjectName(QStringLiteral("drawingDivider"));
+    divider->setFixedHeight(1);
+    layout->addWidget(divider);
+    preview_ = new TrajectoryPreview(panel);
+    layout->addWidget(preview_, 1);
+    connect(scanPathButton_, &ElaPushButton::toggled, this, [this](bool checked) {
+        const auto role = checked ? ElaThemeType::BasicHover : ElaThemeType::BasicBase;
+        scanPathButton_->setLightDefaultColor(eTheme->getThemeColor(ElaThemeType::Light, role));
+        scanPathButton_->setDarkDefaultColor(eTheme->getThemeColor(ElaThemeType::Dark, role));
+        scanPathButton_->update();
+        preview_->setShowScanPath(checked);
+    });
+    return panel;
+}
+
+DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
+    : QWidget(parent), controller_(controller)
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(14, 10, 14, 8);
-    layout->setSpacing(11);
-    layout->addWidget(createToolbar(this));
+    layout->setContentsMargins(14, 6, 14, 6);
+    layout->setSpacing(6);
+    layout->addWidget(createToolbar());
 
     auto* body = new QHBoxLayout;
     body->setSpacing(10);
-    body->addWidget(createPreviewPanel(this), 1);
-    body->addWidget(new DrawingControls(this));
+    controls_ = new DrawingControls(this);
+    body->addWidget(createPreviewPanel(), 1);
+    body->addWidget(controls_);
     layout->addLayout(body, 1);
+
+    connect(refresh_, &ElaToolButton::clicked, this, &DrawingPage::refreshPorts);
+    connect(ports_, &ElaComboBox::currentIndexChanged, this, &DrawingPage::updateDeviceControls);
+    connect(connectButton_, &ElaPushButton::clicked, this, [this] {
+        if (controller_.isOpen()) {
+            controller_.disconnectPort();
+        } else {
+            controller_.openPort(ports_->currentData().toString(), controls_->brightnessPercent());
+        }
+    });
+    connect(stop_, &ElaPushButton::clicked, &controller_, &GalvoController::stop);
+    connect(controls_, &DrawingControls::laserRequested, &controller_, &GalvoController::setLaserEnabled);
+    connect(controls_, &DrawingControls::brightnessChanged, &controller_, &GalvoController::setBrightness);
+    connect(controls_, &DrawingControls::generateRequested, this, &DrawingPage::generateTrajectory);
+    connect(controls_, &DrawingControls::scanRequested, this, [this] { controller_.sendScan(points_); });
+    connect(controls_, &DrawingControls::examplePatternSelected, this, [this](bool selected) {
+        if (selected) {
+            generateTrajectory();
+        } else {
+            points_.clear();
+            updateTrajectoryPreview();
+        }
+    });
+    connect(controls_, &DrawingControls::scanParametersChanged, this, [this] {
+        points_.clear();
+        updateTrajectoryPreview();
+    });
+    connect(&controller_, &GalvoController::stateChanged, this, &DrawingPage::updateDeviceControls);
+    connect(&controller_, &GalvoController::disconnected, this, &DrawingPage::refreshPorts);
+    refreshPorts();
+    generateTrajectory();
 
     applyTheme(this, eTheme->getThemeMode());
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode theme) {
         applyTheme(this, theme);
     });
+}
+
+void DrawingPage::refreshPorts()
+{
+    const auto selectedPort = ports_->currentData().toString();
+    {
+        const QSignalBlocker blocker(ports_);
+        ports_->clear();
+        const auto availablePorts = QSerialPortInfo::availablePorts();
+        ports_->addItem(availablePorts.isEmpty() ? QStringLiteral("未发现串口") : QStringLiteral("选择 COM 口"));
+        for (const auto& port : availablePorts) {
+            ports_->addItem(port.portName(), port.portName());
+            ports_->setItemData(ports_->count() - 1, port.description(), Qt::ToolTipRole);
+        }
+        ports_->setCurrentIndex(qMax(0, ports_->findData(selectedPort)));
+    }
+    updateDeviceControls();
+}
+
+void DrawingPage::generateTrajectory()
+{
+    const int count = GalvoProtocol::pointsForFps(controls_->targetFps());
+    points_ = GalvoProtocol::smallCircle(count, controls_->amplitudePercent());
+    updateTrajectoryPreview();
+}
+
+void DrawingPage::updateTrajectoryPreview()
+{
+    preview_->setPoints(points_);
+    scanPathButton_->setChecked(false);
+    scanPathButton_->setEnabled(points_.size() > 1);
+    updateDeviceControls();
+}
+
+void DrawingPage::updateDeviceControls()
+{
+    const bool connected = controller_.isOpen();
+    const bool disconnecting = controller_.isDisconnecting();
+    ports_->setEnabled(!connected && ports_->count() > 1);
+    refresh_->setEnabled(!connected);
+    connectButton_->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
+    connectButton_->setEnabled(!disconnecting && (connected || ports_->currentData().isValid()));
+    stop_->setEnabled(connected && !controller_.isStopping());
+    controls_->setDeviceState(connected, controller_.isBusy(), controller_.isLaserEnabled(), !points_.isEmpty());
 }

@@ -6,13 +6,14 @@
 
 #include <QHBoxLayout>
 #include <QPainter>
+#include <QPolygonF>
 #include <QtMath>
 
 TrajectoryPreview::TrajectoryPreview(QWidget* parent)
     : QWidget(parent)
 {
     setMinimumSize(320, 260);
-    setAccessibleName(QStringLiteral("小圆扫描轨迹预览"));
+    setAccessibleName(QStringLiteral("轨迹预览"));
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
 
     auto* tools = new QHBoxLayout(this);
@@ -41,6 +42,18 @@ TrajectoryPreview::TrajectoryPreview(QWidget* parent)
 void TrajectoryPreview::setZoom(qreal zoom)
 {
     zoom_ = qBound(0.6, zoom, 3.0);
+    update();
+}
+
+void TrajectoryPreview::setPoints(const QVector<GalvoProtocol::Point>& points)
+{
+    points_ = points;
+    update();
+}
+
+void TrajectoryPreview::setShowScanPath(bool show)
+{
+    showScanPath_ = show;
     update();
 }
 
@@ -91,18 +104,25 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
                      QStringLiteral("X"));
     painter.drawText(QRectF(3, origin.y() - 9, 15, 18), Qt::AlignCenter, QStringLiteral("Y"));
 
+    if (points_.isEmpty()) {
+        return;
+    }
+
     painter.setClipRect(plot);
     painter.setRenderHint(QPainter::Antialiasing);
-    const qreal radius = 0.62 * pixelsPerUnit;
-    painter.setPen(QPen(trace, 2));
-    painter.drawEllipse(origin, radius, radius);
+    const qreal pixelsPerCode = pixelsPerUnit / GalvoProtocol::SmallCircleRadius;
+    QPolygonF plotPoints;
+    plotPoints.reserve(points_.size());
+    for (const auto& point : points_) {
+        plotPoints.append(origin + QPointF(point.x - GalvoProtocol::Center,
+                                           GalvoProtocol::Center - point.y) * pixelsPerCode);
+    }
 
-    constexpr int markerCount = 12;
-    painter.setPen(Qt::NoPen);
-    for (int marker = 0; marker < markerCount; ++marker) {
-        const qreal angle = qDegreesToRadians(marker * 360.0 / markerCount);
-        const QPointF point = origin + QPointF(qSin(angle), -qCos(angle)) * radius;
-        painter.setBrush(marker == 0 ? QColor(dark ? "#F5FAFF" : "#233849") : trace);
-        painter.drawEllipse(point, 3.5, 3.5);
+    if (showScanPath_) {
+        painter.setPen(QPen(trace, 2));
+        painter.drawPolygon(plotPoints);
+    } else {
+        painter.setPen(QPen(trace, 1.5, Qt::SolidLine, Qt::RoundCap));
+        painter.drawPoints(plotPoints);
     }
 }

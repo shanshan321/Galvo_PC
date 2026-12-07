@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTORCC ON)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 
-find_package(Qt6 6.6.3 EXACT REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 6.6.3 EXACT REQUIRED COMPONENTS Core SerialPort Widgets)
 set(QT_VERSION_MAJOR 6)
 
 qt_standard_project_setup()
@@ -17,6 +17,10 @@ qt_add_executable(Galvo_PC
     main.cpp
     mainwindow.cpp
     mainwindow.h
+    control/galvocontroller.cpp
+    control/galvocontroller.h
+    control/galvoprotocol.cpp
+    control/galvoprotocol.h
     resources/galvo-app.qrc
     ui/drawing/drawingpage.cpp
     ui/drawing/drawingpage.h
@@ -38,9 +42,12 @@ if(WIN32)
     target_sources(Galvo_PC PRIVATE "${galvo_icon_rc}")
 endif()
 
+target_include_directories(Galvo_PC PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 target_link_libraries(Galvo_PC
     PRIVATE
         Qt::Core
+        Qt::SerialPort
         Qt::Widgets
         Ela::WidgetTools
 )
