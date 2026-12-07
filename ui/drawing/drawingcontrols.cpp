@@ -101,11 +101,8 @@ DrawingControls::DrawingControls(QWidget* parent)
 
     auto* actions = new QHBoxLayout;
     auto* generate = new ElaPushButton(QStringLiteral("生成轨迹"), this);
-    generate->setFixedHeight(36);
     generate->setEnabled(false);
-    auto* send = new QPushButton(QStringLiteral("发送扫描"), this);
-    send->setObjectName(QStringLiteral("drawingSend"));
-    send->setFixedHeight(36);
+    auto* send = new ElaPushButton(QStringLiteral("发送扫描"), this);
     send->setEnabled(false);
     actions->addWidget(generate, 1);
     actions->addWidget(send, 1);

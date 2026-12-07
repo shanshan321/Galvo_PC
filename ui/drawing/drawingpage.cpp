@@ -47,8 +47,7 @@ QWidget* createToolbar(QWidget* parent)
     connect->setFixedSize(80, 34);
     connect->setEnabled(false);
 
-    auto* stop = new QPushButton(QStringLiteral("停止扫描"), toolbar);
-    stop->setObjectName(QStringLiteral("drawingStop"));
+    auto* stop = new ElaPushButton(QStringLiteral("停止扫描"), toolbar);
     stop->setFixedSize(100, 34);
     stop->setEnabled(false);
     auto* settings = makeToolButton(ElaIconType::GearComplex, QStringLiteral("设置"), toolbar);
@@ -90,18 +89,20 @@ QFrame* createPreviewPanel(QWidget* parent)
     pattern->setAccessibleName(QStringLiteral("测试图形"));
     pattern->setFixedSize(106, 32);
 
-    auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
+    auto* original = new ElaToolButton(panel);
+    original->setText(QStringLiteral("原图"));
+    original->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    original->setIsTransparent(false);
     original->setFixedSize(62, 32);
     original->setCheckable(true);
     original->setEnabled(false);
-    auto* trajectory = new ElaPushButton(QStringLiteral("扫描轨迹"), panel);
+    auto* trajectory = new ElaToolButton(panel);
+    trajectory->setText(QStringLiteral("扫描轨迹"));
+    trajectory->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    trajectory->setIsTransparent(false);
     trajectory->setFixedSize(96, 32);
     trajectory->setCheckable(true);
     trajectory->setChecked(true);
-    trajectory->setDarkDefaultColor(QColor("#234A6F"));
-    trajectory->setDarkHoverColor(QColor("#234A6F"));
-    trajectory->setLightDefaultColor(QColor("#D9EBFF"));
-    trajectory->setLightHoverColor(QColor("#D9EBFF"));
     auto* views = new QButtonGroup(panel);
     views->addButton(original);
     views->addButton(trajectory);
@@ -127,16 +128,8 @@ void applyTheme(QWidget* page, ElaThemeType::ThemeMode theme)
     page->setStyleSheet(QStringLiteral(
         "QFrame#drawingPanel { background: %1; border: 1px solid %2; border-radius: 7px; }"
         "QFrame#drawingDivider { background: %2; border: none; }"
-        "QPushButton#drawingStop { background: %3; border: 1px solid %4; border-radius: 5px; color: %5; }"
-        "QPushButton#drawingSend { background: %6; border: 1px solid %7; border-radius: 5px; color: %8; }"
-    ).arg(dark ? QStringLiteral("#19232E") : QStringLiteral("#FFFFFF"),
-          dark ? QStringLiteral("#2E3B4B") : QStringLiteral("#D7E1EA"),
-          dark ? QStringLiteral("#2A2325") : QStringLiteral("#FFF2ED"),
-          dark ? QStringLiteral("#785042") : QStringLiteral("#E8BBAA"),
-          dark ? QStringLiteral("#DC9B83") : QStringLiteral("#9D4D35"),
-          dark ? QStringLiteral("#183753") : QStringLiteral("#E8F2FF"),
-          dark ? QStringLiteral("#2D587C") : QStringLiteral("#BAD6F3"),
-          dark ? QStringLiteral("#9BC2E7") : QStringLiteral("#41698F")));
+    ).arg(dark ? QStringLiteral("#272727") : QStringLiteral("#FFFFFF"),
+          dark ? ElaThemeColor(theme, PopupBorder).name() : QStringLiteral("#D7E1EA")));
 }
 }
 

@@ -46,13 +46,13 @@ void TrajectoryPreview::setZoom(qreal zoom)
 
 void TrajectoryPreview::paintEvent(QPaintEvent*)
 {
-    const bool dark = eTheme->getThemeMode() == ElaThemeType::Dark;
-    const QColor grid(dark ? "#253544" : "#DFE7EF");
-    const QColor axes(dark ? "#687D90" : "#869BAE");
-    const QColor text(dark ? "#A7BACB" : "#465D72");
+    const auto theme = eTheme->getThemeMode();
+    const bool dark = theme == ElaThemeType::Dark;
+    const QColor grid = dark ? ElaThemeColor(theme, BasicBase) : QColor("#DFE7EF");
+    const QColor axes = dark ? ElaThemeColor(theme, BasicBorderDeep) : QColor("#869BAE");
+    const QColor text = dark ? ElaThemeColor(theme, BasicTextCategory) : QColor("#465D72");
     const QColor trace(dark ? "#42D9EB" : "#00798F");
     QPainter painter(this);
-    painter.fillRect(rect(), QColor(dark ? "#101822" : "#F8FBFE"));
 
     const QRectF plot = QRectF(rect()).adjusted(53, 23, -23, -56);
     const QPointF origin = plot.center();
