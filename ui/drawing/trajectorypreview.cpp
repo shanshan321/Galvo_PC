@@ -15,6 +15,11 @@ TrajectoryPreview::TrajectoryPreview(QWidget* parent)
     setMinimumSize(320, 260);
     setAccessibleName(QStringLiteral("轨迹预览"));
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
+    scanAnimation_.setDuration(1000);
+    scanAnimation_.setStartValue(0.0);
+    scanAnimation_.setEndValue(1.0);
+    scanAnimation_.setEasingCurve(QEasingCurve::Linear);
+    connect(&scanAnimation_, &QVariantAnimation::valueChanged, this, [this] { update(); });
 
     auto* tools = new QHBoxLayout(this);
     tools->setContentsMargins(0, 0, 29, 62);
@@ -31,8 +36,8 @@ TrajectoryPreview::TrajectoryPreview(QWidget* parent)
         tools->addWidget(button, 0, Qt::AlignBottom);
     };
     addZoomButton(ElaIconType::MagnifyingGlassMinus, QStringLiteral("缩小预览"), 0.8);
-    auto* reset = new ElaPushButton(QStringLiteral("1:1"), this);
-    reset->setFixedSize(38, 32);
+    auto* reset = new ElaPushButton(QStringLiteral("重置"), this);
+    reset->setFixedSize(50, 32);
     reset->setToolTip(QStringLiteral("重置预览缩放"));
     connect(reset, &ElaPushButton::clicked, this, [this] { setZoom(1.0); });
     tools->addWidget(reset, 0, Qt::AlignBottom);
@@ -47,13 +52,20 @@ void TrajectoryPreview::setZoom(qreal zoom)
 
 void TrajectoryPreview::setPoints(const QVector<GalvoProtocol::Point>& points)
 {
+    scanAnimation_.stop();
+    showScanPath_ = false;
     points_ = points;
     update();
 }
 
-void TrajectoryPreview::setShowScanPath(bool show)
+void TrajectoryPreview::animateScanPath()
 {
-    showScanPath_ = show;
+    if (points_.size() < 2) {
+        return;
+    }
+    scanAnimation_.stop();
+    showScanPath_ = true;
+    scanAnimation_.start();
     update();
 }
 
@@ -118,11 +130,34 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
                                            GalvoProtocol::Center - point.y) * pixelsPerCode);
     }
 
+    QColor pointColor = trace;
     if (showScanPath_) {
-        painter.setPen(QPen(trace, 2));
-        painter.drawPolygon(plotPoints);
-    } else {
-        painter.setPen(QPen(trace, 1.5, Qt::SolidLine, Qt::RoundCap));
-        painter.drawPoints(plotPoints);
+        pointColor.setAlpha(90);
+    }
+    painter.setPen(QPen(pointColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+    painter.drawPoints(plotPoints);
+    if (!showScanPath_) {
+        return;
+    }
+
+    // Include the return from the final point to the first in the one-second preview.
+    const qreal segmentProgress = scanAnimation_.currentValue().toReal() * plotPoints.size();
+    const qsizetype completedSegments = qMin(qsizetype(segmentProgress), plotPoints.size());
+    QPolygonF visiblePath;
+    visiblePath.reserve(completedSegments + 2);
+    for (qsizetype index = 0; index <= completedSegments; ++index) {
+        visiblePath.append(plotPoints[index % plotPoints.size()]);
+    }
+    if (completedSegments < plotPoints.size()) {
+        const QPointF from = plotPoints[completedSegments];
+        const QPointF to = plotPoints[(completedSegments + 1) % plotPoints.size()];
+        visiblePath.append(from + (to - from) * (segmentProgress - completedSegments));
+    }
+    painter.setPen(QPen(trace, 2));
+    painter.drawPolyline(visiblePath);
+    if (scanAnimation_.state() == QAbstractAnimation::Running) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(dark ? QColor("#F5FAFF") : QColor("#233849"));
+        painter.drawEllipse(visiblePath.last(), 3.5, 3.5);
     }
 }

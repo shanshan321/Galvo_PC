@@ -31,6 +31,11 @@ bool GalvoController::isOpen() const
     return port_.isOpen();
 }
 
+QString GalvoController::portName() const
+{
+    return port_.portName();
+}
+
 bool GalvoController::isBusy() const
 {
     return transfer_ != Transfer::None;
@@ -77,7 +82,7 @@ void GalvoController::openPort(const QString& portName, int brightnessPercent)
 
     send(Transfer::Initialize,
          GalvoProtocol::laserEnabled(false) + GalvoProtocol::center() + GalvoProtocol::brightness(brightnessPercent),
-         QStringLiteral("已连接 · 初始化指令已发送"));
+         QStringLiteral("已连接"));
 }
 
 void GalvoController::sendScan(const QVector<GalvoProtocol::Point>& points)
@@ -114,7 +119,7 @@ void GalvoController::stop()
     if (isBusy()) {
         // Finish the current frame before writing another header into the stream.
         stopPending_ = true;
-        emit statusChanged(QStringLiteral("%1 · 当前帧发送完成后关光并回中").arg(port_.portName()));
+        emit statusChanged(QStringLiteral("当前帧发送完成后关光并回中"));
         emit stateChanged();
         return;
     }
@@ -137,7 +142,7 @@ void GalvoController::send(Transfer transfer, const QByteArray& data, const QStr
     transferStatus_ = status;
     frame_ = data;
     queuedBytes_ = 0;
-    emit statusChanged(QStringLiteral("%1 · 正在发送").arg(port_.portName()));
+    emit statusChanged(QStringLiteral("正在发送"));
     emit stateChanged();
     writeNextChunk();
 }
@@ -185,7 +190,7 @@ void GalvoController::onBytesWritten(qint64 count)
         laserEnabled_ = false;
     }
     if (completed == Transfer::Stop && disconnecting_) {
-        closePort(true, QStringLiteral("已断开 · 关光与回中指令已发送"));
+        closePort(true, QStringLiteral("关光与回中指令已发送"));
         return;
     }
     if (stopPending_) {
@@ -194,7 +199,7 @@ void GalvoController::onBytesWritten(qint64 count)
         return;
     }
 
-    emit statusChanged(QStringLiteral("%1 · %2").arg(port_.portName(), transferStatus_));
+    emit statusChanged(completed == Transfer::Initialize ? QString() : transferStatus_);
     emit stateChanged();
 }
 

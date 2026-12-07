@@ -112,8 +112,10 @@ DrawingControls::DrawingControls(QWidget* parent)
                            QStringLiteral("静态图片"), QStringLiteral("动态画面")});
     drawingType->setAccessibleName(QStringLiteral("绘制类型"));
     drawingType->setFixedSize(126, 32);
-    auto* pattern = new ElaComboBox(this);
-    pattern->addItem(QStringLiteral("小圆"));
+    pattern_ = new ElaComboBox(this);
+    auto* pattern = pattern_;
+    pattern->addItems({QStringLiteral("圆圈"), QStringLiteral("正方形"), QStringLiteral("三角形")});
+    connect(pattern, &ElaComboBox::currentIndexChanged, this, &DrawingControls::generateRequested);
     pattern->setAccessibleName(QStringLiteral("示例图案"));
     pattern->setFixedSize(106, 32);
     auto* typeRow = new QHBoxLayout;
@@ -167,3 +169,6 @@ void DrawingControls::setDeviceState(bool connected, bool busy, bool laserEnable
         laserSwitch_->setIsToggled(laserEnabled);
     }
 }
+
+int DrawingControls::patternIndex() const { return pattern_->currentIndex(); }
+

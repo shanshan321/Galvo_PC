@@ -3,6 +3,7 @@
 
 #include <QFrame>
 
+class ElaComboBox;
 class ElaPushButton;
 class ElaSlider;
 class ElaSpinBox;
@@ -15,6 +16,7 @@ class DrawingControls : public QFrame
 public:
     explicit DrawingControls(QWidget* parent = nullptr);
 
+    int patternIndex() const;
     int targetFps() const;
     int amplitudePercent() const;
     int brightnessPercent() const;
@@ -29,6 +31,7 @@ signals:
     void brightnessChanged(int percent);
 
 private:
+    ElaComboBox* pattern_;
     ElaSpinBox* targetFps_;
     ElaSpinBox* amplitude_;
     ElaSlider* brightness_;
@@ -37,3 +40,4 @@ private:
 };
 
 #endif // GALVO_DRAWINGCONTROLS_H
+

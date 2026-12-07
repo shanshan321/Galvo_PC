@@ -1,6 +1,7 @@
 #include "galvoprotocol.h"
 
 #include <QtMath>
+#include <QPointF>
 
 namespace {
 void appendWord(QByteArray& frame, quint16 word)
@@ -67,4 +68,36 @@ QByteArray GalvoProtocol::brightness(int percent)
     frame.append(static_cast<char>(level ^ 0xFF));
     frame.append(static_cast<char>(0xA5));
     return frame;
+}
+
+QVector<GalvoProtocol::Point> GalvoProtocol::shape(int pattern, int pointCount, int amplitudePercent)
+{
+    if (pattern == 0) {
+        return smallCircle(pointCount, amplitudePercent);
+    }
+    const int sides = pattern == 1 ? 4 : 3;
+    if (pointCount < sides || pointCount > MaxPointsPerFrame) {
+        return {};
+    }
+    const double radius = SmallCircleRadius * qBound(0, amplitudePercent, 100) / 100.0;
+    QVector<QPointF> vertices;
+    if (sides == 4) {
+        vertices = {{-radius, radius}, {radius, radius}, {radius, -radius}, {-radius, -radius}};
+    } else {
+        vertices = {{0, radius}, {radius * qSqrt(3.0) / 2, -radius / 2},
+                    {-radius * qSqrt(3.0) / 2, -radius / 2}};
+    }
+    QVector<Point> points;
+    points.reserve(pointCount);
+    for (int side = 0; side < sides; ++side) {
+        const int samples = pointCount / sides + (side < pointCount % sides ? 1 : 0);
+        for (int i = 0; i < samples; ++i) {
+            const double fraction = double(i) / samples;
+            const QPointF point = vertices[side] * (1 - fraction)
+                                + vertices[(side + 1) % sides] * fraction;
+            points.append({static_cast<quint16>(Center + qRound(point.x())),
+                           static_cast<quint16>(Center + qRound(point.y()))});
+        }
+    }
+    return points;
 }

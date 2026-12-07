@@ -17,6 +17,7 @@ struct Point
 };
 
 int pointsForFps(int fps);
+QVector<Point> shape(int pattern, int pointCount, int amplitudePercent);
 QVector<Point> smallCircle(int pointCount, int amplitudePercent);
 QByteArray coordinates(const QVector<Point>& points);
 QByteArray center();
@@ -25,3 +26,4 @@ QByteArray brightness(int percent);
 }
 
 #endif // GALVO_PROTOCOL_H
+

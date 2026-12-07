@@ -3,6 +3,7 @@
 
 #include "control/galvoprotocol.h"
 
+#include <QVariantAnimation>
 #include <QWidget>
 
 class TrajectoryPreview : public QWidget
@@ -10,7 +11,7 @@ class TrajectoryPreview : public QWidget
 public:
     explicit TrajectoryPreview(QWidget* parent = nullptr);
     void setPoints(const QVector<GalvoProtocol::Point>& points);
-    void setShowScanPath(bool show);
+    void animateScanPath();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -20,6 +21,7 @@ private:
 
     qreal zoom_ = 1.0;
     bool showScanPath_ = false;
+    QVariantAnimation scanAnimation_;
     QVector<GalvoProtocol::Point> points_;
 };
 

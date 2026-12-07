@@ -40,10 +40,21 @@ MainWindow::MainWindow(QWidget *parent)
     setCustomWidget(ElaAppBarType::MiddleArea, titleBarMenus);
 
     auto* bar = new ElaStatusBar(this);
-    auto* status = new ElaText(QStringLiteral("就绪 · 未连接设备"), 13, bar);
-    bar->addWidget(status);
+    auto* connectionStatus = new ElaText(QStringLiteral("未连接设备"), 13, bar);
+    connectionStatus->setWordWrap(false);
+    auto* operationStatus = new ElaText(bar);
+    operationStatus->setTextPixelSize(13);
+    operationStatus->setWordWrap(false);
+    operationStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    bar->addWidget(connectionStatus, 1);
+    bar->addPermanentWidget(operationStatus);
     setStatusBar(bar);
-    connect(controller_, &GalvoController::statusChanged, status, &ElaText::setText);
+    connect(controller_, &GalvoController::stateChanged, connectionStatus, [this, connectionStatus] {
+        connectionStatus->setText(controller_->isOpen()
+            ? QStringLiteral("%1 · 已连接").arg(controller_->portName())
+            : QStringLiteral("未连接设备"));
+    });
+    connect(controller_, &GalvoController::statusChanged, operationStatus, &ElaText::setText);
     connect(controller_, &GalvoController::disconnected, this, [this](bool stopSubmitted) {
         const bool closeNow = closePending_ && stopSubmitted;
         closePending_ = false;

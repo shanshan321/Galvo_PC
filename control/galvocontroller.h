@@ -14,6 +14,7 @@ public:
     explicit GalvoController(QObject* parent = nullptr);
 
     bool isOpen() const;
+    QString portName() const;
     bool isBusy() const;
     bool isStopping() const;
     bool isDisconnecting() const;

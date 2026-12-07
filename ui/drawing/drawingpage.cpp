@@ -97,7 +97,7 @@ QFrame* DrawingPage::createPreviewPanel()
     original->setEnabled(false);
     scanPathButton_ = new ElaPushButton(QStringLiteral("扫描轨迹"), panel);
     scanPathButton_->setFixedSize(96, 32);
-    scanPathButton_->setCheckable(true);
+    scanPathButton_->setToolTip(QStringLiteral("用 1 秒动画预览扫描顺序，点击可重新播放"));
     scanPathButton_->setEnabled(false);
 
     toolbar->addWidget(pointCount);
@@ -114,13 +114,7 @@ QFrame* DrawingPage::createPreviewPanel()
     layout->addWidget(divider);
     preview_ = new TrajectoryPreview(panel);
     layout->addWidget(preview_, 1);
-    connect(scanPathButton_, &ElaPushButton::toggled, this, [this](bool checked) {
-        const auto role = checked ? ElaThemeType::BasicHover : ElaThemeType::BasicBase;
-        scanPathButton_->setLightDefaultColor(eTheme->getThemeColor(ElaThemeType::Light, role));
-        scanPathButton_->setDarkDefaultColor(eTheme->getThemeColor(ElaThemeType::Dark, role));
-        scanPathButton_->update();
-        preview_->setShowScanPath(checked);
-    });
+    connect(scanPathButton_, &ElaPushButton::clicked, preview_, &TrajectoryPreview::animateScanPath);
     return panel;
 }
 
@@ -196,14 +190,13 @@ void DrawingPage::refreshPorts()
 void DrawingPage::generateTrajectory()
 {
     const int count = GalvoProtocol::pointsForFps(controls_->targetFps());
-    points_ = GalvoProtocol::smallCircle(count, controls_->amplitudePercent());
+    points_ = GalvoProtocol::shape(controls_->patternIndex(), count, controls_->amplitudePercent());
     updateTrajectoryPreview();
 }
 
 void DrawingPage::updateTrajectoryPreview()
 {
     preview_->setPoints(points_);
-    scanPathButton_->setChecked(false);
     scanPathButton_->setEnabled(points_.size() > 1);
     updateDeviceControls();
 }
@@ -219,3 +212,4 @@ void DrawingPage::updateDeviceControls()
     stop_->setEnabled(connected && !controller_.isStopping());
     controls_->setDeviceState(connected, controller_.isBusy(), controller_.isLaserEnabled(), !points_.isEmpty());
 }
+
