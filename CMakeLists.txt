@@ -17,6 +17,7 @@ qt_add_executable(Galvo_PC
     main.cpp
     mainwindow.cpp
     mainwindow.h
+    resources/galvo-app.qrc
     ui/drawing/drawingpage.cpp
     ui/drawing/drawingpage.h
     ui/drawing/drawingcontrols.cpp
@@ -26,6 +27,16 @@ qt_add_executable(Galvo_PC
     ui/shell/titlebarmenus.cpp
     ui/shell/titlebarmenus.h
 )
+
+if(WIN32)
+    enable_language(RC)
+    set(galvo_icon_rc "${CMAKE_CURRENT_BINARY_DIR}/galvo-app.rc")
+    configure_file(resources/galvo-app.rc.in "${galvo_icon_rc}" @ONLY)
+    set_source_files_properties("${galvo_icon_rc}" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/galvo-idea.ico"
+    )
+    target_sources(Galvo_PC PRIVATE "${galvo_icon_rc}")
+endif()
 
 target_link_libraries(Galvo_PC
     PRIVATE
