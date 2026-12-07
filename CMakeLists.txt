@@ -23,6 +23,8 @@ qt_add_executable(Galvo_PC
     ui/drawing/drawingcontrols.h
     ui/drawing/trajectorypreview.cpp
     ui/drawing/trajectorypreview.h
+    ui/shell/titlebarmenus.cpp
+    ui/shell/titlebarmenus.h
 )
 
 target_link_libraries(Galvo_PC

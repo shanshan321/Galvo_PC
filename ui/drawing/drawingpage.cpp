@@ -89,23 +89,23 @@ QFrame* createPreviewPanel(QWidget* parent)
     pattern->setAccessibleName(QStringLiteral("测试图形"));
     pattern->setFixedSize(106, 32);
 
-    auto* original = new ElaToolButton(panel);
-    original->setText(QStringLiteral("原图"));
-    original->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    original->setIsTransparent(false);
+    auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
     original->setFixedSize(62, 32);
-    original->setCheckable(true);
     original->setEnabled(false);
-    auto* trajectory = new ElaToolButton(panel);
-    trajectory->setText(QStringLiteral("扫描轨迹"));
-    trajectory->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    trajectory->setIsTransparent(false);
+    auto* trajectory = new ElaPushButton(QStringLiteral("扫描轨迹"), panel);
     trajectory->setFixedSize(96, 32);
-    trajectory->setCheckable(true);
-    trajectory->setChecked(true);
     auto* views = new QButtonGroup(panel);
-    views->addButton(original);
-    views->addButton(trajectory);
+    for (auto* button : {original, trajectory}) {
+        button->setCheckable(true);
+        views->addButton(button);
+        QObject::connect(button, &ElaPushButton::toggled, button, [button](bool checked) {
+            const auto role = checked ? ElaThemeType::BasicHover : ElaThemeType::BasicBase;
+            button->setLightDefaultColor(eTheme->getThemeColor(ElaThemeType::Light, role));
+            button->setDarkDefaultColor(eTheme->getThemeColor(ElaThemeType::Dark, role));
+            button->update();
+        });
+    }
+    trajectory->setChecked(true);
 
     toolbar->addWidget(importImage);
     toolbar->addWidget(pattern);

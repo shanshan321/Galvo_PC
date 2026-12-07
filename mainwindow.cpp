@@ -1,8 +1,13 @@
 #include "mainwindow.h"
 #include "ui/drawing/drawingpage.h"
+#include "ui/shell/titlebarmenus.h"
 
 #include "ElaStatusBar.h"
 #include "ElaText.h"
+
+namespace {
+constexpr int DrawingPageIndex = 1;
+}
 
 MainWindow::MainWindow(QWidget *parent)
     : ElaWindow(parent)
@@ -20,7 +25,13 @@ MainWindow::MainWindow(QWidget *parent)
 
     setStackSwitchMode(ElaWindowType::None);
     addCentralWidget(new DrawingPage(this));
-    setCurrentStackIndex(1);
+    setCurrentStackIndex(DrawingPageIndex);
+
+    auto* titleBarMenus = new TitleBarMenus(this);
+    connect(titleBarMenus, &TitleBarMenus::drawingModeRequested, this, [this] {
+        setCurrentStackIndex(DrawingPageIndex);
+    });
+    setCustomWidget(ElaAppBarType::MiddleArea, titleBarMenus);
 
     auto* bar = new ElaStatusBar(this);
     bar->addWidget(new ElaText(QStringLiteral("就绪 · 未连接设备"), 13, bar));
