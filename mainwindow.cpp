@@ -5,8 +5,10 @@
 
 #include "ElaStatusBar.h"
 #include "ElaText.h"
+#include "ElaTheme.h"
 
 #include <QCloseEvent>
+#include <QHBoxLayout>
 
 namespace {
 constexpr int DrawingPageIndex = 1;
@@ -40,13 +42,29 @@ MainWindow::MainWindow(QWidget *parent)
     setCustomWidget(ElaAppBarType::MiddleArea, titleBarMenus);
 
     auto* bar = new ElaStatusBar(this);
-    auto* connectionStatus = new ElaText(QStringLiteral("未连接设备"), 13, bar);
+    bar->setSizeGripEnabled(false);
+    bar->setContentsMargins(20, 0, 20, 0);
+    auto* connectionGroup = new QWidget(bar);
+    auto* connectionLayout = new QHBoxLayout(connectionGroup);
+    connectionLayout->setContentsMargins(0, 0, 0, 0);
+    connectionLayout->setSpacing(6);
+    auto* connectionStatus = new ElaText(QStringLiteral("未连接设备"), 13, connectionGroup);
     connectionStatus->setWordWrap(false);
+    auto* separator = new QWidget(connectionGroup);
+    separator->setFixedSize(3, 16);
+    const auto updateSeparatorColor = [separator] {
+        separator->setStyleSheet(QStringLiteral("background-color: %1; border-radius: 1px;")
+            .arg(ElaThemeColor(eTheme->getThemeMode(), PrimaryNormal).name()));
+    };
+    updateSeparatorColor();
+    connect(eTheme, &ElaTheme::themeModeChanged, separator, updateSeparatorColor);
+    connectionLayout->addWidget(connectionStatus);
+    connectionLayout->addWidget(separator, 0, Qt::AlignVCenter);
     auto* operationStatus = new ElaText(bar);
     operationStatus->setTextPixelSize(13);
     operationStatus->setWordWrap(false);
     operationStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    bar->addWidget(connectionStatus, 1);
+    bar->addWidget(connectionGroup);
     bar->addPermanentWidget(operationStatus);
     setStatusBar(bar);
     connect(controller_, &GalvoController::stateChanged, connectionStatus, [this, connectionStatus] {
