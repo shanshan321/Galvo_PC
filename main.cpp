@@ -7,8 +7,8 @@
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
-    QCoreApplication::setOrganizationName("LBGD");
-    QCoreApplication::setApplicationName("LBGD");
+    QCoreApplication::setOrganizationName("Galvo");
+    QCoreApplication::setApplicationName("Galvo");
     eApp->init();
     eTheme->setThemeMode(ElaThemeType::Dark);
     MainWindow w;

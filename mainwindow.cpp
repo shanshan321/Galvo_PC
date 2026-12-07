@@ -27,26 +27,16 @@ QWidget* createPage(const QString& title, const QString& description)
 MainWindow::MainWindow(QWidget *parent)
     : ElaWindow(parent)
 {
-    setWindowTitle("LBGD");
+    setWindowTitle("振镜控制系统");
     resize(1280, 800);
     setMinimumSize(900, 600);
+    setWindowButtonFlag(ElaAppBarType::RouteBackButtonHint, false);
+    setWindowButtonFlag(ElaAppBarType::RouteForwardButtonHint, false);
+    setWindowButtonFlag(ElaAppBarType::NavigationButtonHint, false);
     setUserInfoCardVisible(false);
     setIsAllowPageOpenInNewWindow(false);
     setNavigationBarWidth(200);
-
-    addPageNode(QStringLiteral("工作台"),
-        createPage(QStringLiteral("工作台"), QStringLiteral("工作区已就绪，后续在这里接入可拖拽组件。")), ElaIconType::House);
-    addPageNode(QStringLiteral("连接管理"),
-        createPage(QStringLiteral("连接管理"), QStringLiteral("后续配置 TCP、UDP、串口和 Modbus 连接。当前尚未连接任何设备。")), ElaIconType::Link);
-    auto* settings = createPage(QStringLiteral("设置"), QStringLiteral("界面主题"));
-    auto* themeButton = new ElaPushButton(QStringLiteral("切换深色 / 浅色主题"), settings);
-    themeButton->setFixedWidth(220);
-    static_cast<QVBoxLayout*>(settings->layout())->insertWidget(2, themeButton);
-    connect(themeButton, &ElaPushButton::clicked, this, [] {
-        eTheme->setThemeMode(eTheme->getThemeMode() == ElaThemeType::Dark
-            ? ElaThemeType::Light : ElaThemeType::Dark);
-    });
-    addPageNode(QStringLiteral("设置"), settings, ElaIconType::GearComplex);
+    setNavigationBarDisplayMode(ElaNavigationType::Minimal);
 
     auto* bar = new ElaStatusBar(this);
     bar->addWidget(new ElaText(QStringLiteral("就绪 · 未连接设备"), 13, bar));
