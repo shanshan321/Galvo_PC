@@ -1,28 +1,8 @@
 #include "mainwindow.h"
-#include <QVBoxLayout>
-#include "ElaPushButton.h"
+#include "ui/drawing/drawingpage.h"
+
 #include "ElaStatusBar.h"
 #include "ElaText.h"
-#include "ElaTheme.h"
-
-namespace {
-QWidget* createPage(const QString& title, const QString& description)
-{
-    auto* page = new QWidget;
-    page->setWindowTitle(title);
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(32, 28, 32, 28);
-    layout->setSpacing(16);
-    auto* heading = new ElaText(title, 26, page);
-    heading->setIsBold(true);
-    auto* detail = new ElaText(description, 15, page);
-    detail->setWordWrap(true);
-    layout->addWidget(heading);
-    layout->addWidget(detail);
-    layout->addStretch();
-    return page;
-}
-}
 
 MainWindow::MainWindow(QWidget *parent)
     : ElaWindow(parent)
@@ -37,6 +17,10 @@ MainWindow::MainWindow(QWidget *parent)
     setIsAllowPageOpenInNewWindow(false);
     setNavigationBarWidth(200);
     setNavigationBarDisplayMode(ElaNavigationType::Minimal);
+
+    setStackSwitchMode(ElaWindowType::None);
+    addCentralWidget(new DrawingPage(this));
+    setCurrentStackIndex(1);
 
     auto* bar = new ElaStatusBar(this);
     bar->addWidget(new ElaText(QStringLiteral("就绪 · 未连接设备"), 13, bar));

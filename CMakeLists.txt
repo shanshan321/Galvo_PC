@@ -17,6 +17,12 @@ qt_add_executable(Galvo_PC
     main.cpp
     mainwindow.cpp
     mainwindow.h
+    ui/drawing/drawingpage.cpp
+    ui/drawing/drawingpage.h
+    ui/drawing/drawingcontrols.cpp
+    ui/drawing/drawingcontrols.h
+    ui/drawing/trajectorypreview.cpp
+    ui/drawing/trajectorypreview.h
 )
 
 target_link_libraries(Galvo_PC
