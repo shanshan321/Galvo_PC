@@ -17,6 +17,7 @@ public:
     explicit DrawingControls(QWidget* parent = nullptr);
 
     int drawingMode() const;
+    bool closedStroke() const;
     void adjustBrightness(int delta);
     void toggleLaser();
     int patternIndex() const;
@@ -29,12 +30,16 @@ signals:
     void scanParametersChanged();
     void examplePatternSelected(bool selected);
     void drawingModeChanged(int mode);
+    void strokeCleared();
+    void strokeOptionsChanged();
+    void keyboardInputChanged(bool keyboard);
     void generateRequested();
     void scanRequested();
     void laserRequested(bool enabled);
     void brightnessChanged(int percent);
 
 private:
+    ElaPushButton* closeStroke_;
     ElaComboBox* drawingType_;
     ElaComboBox* pattern_;
     ElaSpinBox* targetFps_;
@@ -45,4 +50,3 @@ private:
 };
 
 #endif // GALVO_DRAWINGCONTROLS_H
-

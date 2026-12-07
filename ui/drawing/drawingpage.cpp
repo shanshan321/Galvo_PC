@@ -180,6 +180,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     connect(controls_, &DrawingControls::drawingModeChanged, this, [this, resetManual](int mode) {
         resetManual();
         preview_->setManualMode(mode == 1, controls_->amplitudePercent());
+        preview_->setHandDrawMode(mode == 2, controls_->amplitudePercent());
         if (mode == 1) preview_->setFocus();
     });
     connect(&controller_, &GalvoController::disconnected, this, [this] {
@@ -208,6 +209,16 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     });
     manualSender->start();
     connect(controls_, &DrawingControls::generateRequested, this, &DrawingPage::generateTrajectory);
+    connect(controls_, &DrawingControls::keyboardInputChanged, preview_, &TrajectoryPreview::setKeyboardInput);
+    connect(controls_, &DrawingControls::strokeCleared, preview_, &TrajectoryPreview::clearStroke);
+    const auto invalidateStroke = [this] {
+        if (controls_->drawingMode() == 2) {
+            points_.clear();
+            updateTrajectoryPreview();
+        }
+    };
+    connect(preview_, &TrajectoryPreview::strokeChanged, this, invalidateStroke);
+    connect(controls_, &DrawingControls::strokeOptionsChanged, this, invalidateStroke);
     connect(controls_, &DrawingControls::scanRequested, this, [this] { controller_.sendScan(points_); });
     connect(controls_, &DrawingControls::examplePatternSelected, this, [this](bool selected) {
         if (selected) {
@@ -221,6 +232,8 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         points_.clear();
         if (controls_->drawingMode() == 1)
             preview_->setManualMode(true, controls_->amplitudePercent());
+        if (controls_->drawingMode() == 2)
+            preview_->setHandDrawMode(true, controls_->amplitudePercent());
         updateTrajectoryPreview();
     });
     connect(&controller_, &GalvoController::stateChanged, this, &DrawingPage::updateDeviceControls);
@@ -253,9 +266,14 @@ void DrawingPage::refreshPorts()
 
 void DrawingPage::generateTrajectory()
 {
-    if (controls_->drawingMode() != 0) return;
     const int count = GalvoProtocol::pointsForFps(controls_->targetFps());
-    points_ = GalvoProtocol::shape(controls_->patternIndex(), count, controls_->amplitudePercent());
+    if (controls_->drawingMode() == 2) {
+        points_ = preview_->strokePoints(count, controls_->amplitudePercent(), controls_->closedStroke());
+    } else if (controls_->drawingMode() == 0) {
+        points_ = GalvoProtocol::shape(controls_->patternIndex(), count, controls_->amplitudePercent());
+    } else {
+        return;
+    }
     updateTrajectoryPreview();
 }
 
@@ -279,4 +297,3 @@ void DrawingPage::updateDeviceControls()
     controls_->setDeviceState(connected, manual ? controller_.isStopping() || disconnecting : controller_.isBusy(),
                              manual ? desiredLaser_ : controller_.isLaserEnabled(), !manual && !points_.isEmpty());
 }
-

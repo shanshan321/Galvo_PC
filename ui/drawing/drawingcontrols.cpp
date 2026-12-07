@@ -143,6 +143,36 @@ DrawingControls::DrawingControls(QWidget* parent)
     actions->addWidget(send_, 1);
 
     layout->addStretch();
+    auto* handTools = new QWidget(this);
+    auto* handLayout = new QVBoxLayout(handTools);
+    handLayout->setContentsMargins(0, 0, 0, 0);
+    auto* instruction = new ElaText(QStringLiteral("按住左键绘制单笔，松开结束；再次绘制替换上一笔"), 13, handTools);
+    instruction->setWordWrap(true);
+    handLayout->addWidget(instruction);
+    auto* clearStroke = new ElaPushButton(QStringLiteral("清空手绘"), handTools);
+    closeStroke_ = new ElaPushButton(QStringLiteral("闭合路径"), handTools);
+    closeStroke_->setCheckable(true);
+    handLayout->addWidget(clearStroke);
+    handLayout->addWidget(closeStroke_);
+    layout->addWidget(handTools);
+    handTools->hide();
+    connect(clearStroke, &ElaPushButton::clicked, this, &DrawingControls::strokeCleared);
+    connect(closeStroke_, &ElaPushButton::toggled, this, &DrawingControls::strokeOptionsChanged);
+    auto* inputSwitch = new ElaPushButton(QStringLiteral("输入方式：鼠标"), this);
+    inputSwitch->setCheckable(true);
+    inputSwitch->setAccessibleName(QStringLiteral("键鼠输入切换"));
+    inputSwitch->hide();
+    layout->addWidget(inputSwitch);
+    connect(inputSwitch, &ElaPushButton::toggled, this, [this, inputSwitch](bool keyboard) {
+        inputSwitch->setText(keyboard ? QStringLiteral("输入方式：键盘") : QStringLiteral("输入方式：鼠标"));
+        emit keyboardInputChanged(keyboard);
+    });
+    connect(drawingType, &ElaComboBox::currentIndexChanged, this,
+            [handTools, inputSwitch, generate](int mode) {
+        handTools->setVisible(mode == 2);
+        inputSwitch->setVisible(mode == 1);
+        generate->setEnabled(mode == 0 || mode == 2);
+    });
     layout->addLayout(actions);
 }
 
@@ -183,4 +213,9 @@ void DrawingControls::adjustBrightness(int delta)
 void DrawingControls::toggleLaser()
 {
     if (laserSwitch_->isEnabled()) laserSwitch_->setIsToggled(!laserSwitch_->getIsToggled());
+}
+
+bool DrawingControls::closedStroke() const
+{
+    return closeStroke_->isChecked();
 }
