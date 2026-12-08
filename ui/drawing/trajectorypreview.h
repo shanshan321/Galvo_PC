@@ -17,12 +17,17 @@ public:
     void animateScanPath();
     void setManualMode(bool enabled, int amplitude);
     void resetPosition();
+    void setTargetPosition(quint16 x, quint16 y);
     void setHandDrawMode(bool enabled, int amplitude);
     void setKeyboardInput(bool keyboard);
     void clearStroke();
+    void undoStroke();
+    int strokeCount() const;
+    void setGatedPoints(const QVector<GalvoProtocol::Point>& points);
     QVector<GalvoProtocol::Point> strokePoints(int count, int amplitude, bool closed) const;
 signals:
     void positionRequested(quint16 x, quint16 y);
+    void targetChanged(quint16 x, quint16 y);
     void brightnessRequested(int delta);
     void laserToggleRequested();
     void stopRequested();
@@ -46,7 +51,8 @@ private:
     bool handDraw_ = false;
     bool drawing_ = false;
     bool keyboardInput_ = false;
-    QVector<QPointF> stroke_;
+    QVector<QVector<QPointF>> strokes_;
+    bool gated_ = false;
     bool manual_ = false;
     bool dragging_ = false;
     int limit_ = 205;

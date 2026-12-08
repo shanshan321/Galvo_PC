@@ -27,8 +27,8 @@ TrajectoryPreview::TrajectoryPreview(QWidget* parent)
         if (dx || dy) moveTarget(target_ + QPointF(dx, dy) * qMax(1.0, limit_ / 100.0));
         if (positionPending_) {
             positionPending_ = false;
-            emit positionRequested(GalvoProtocol::Center + qRound(target_.x()),
-                                   GalvoProtocol::Center + qRound(target_.y()));
+            emit positionRequested(GalvoProtocol::axisCode(target_.x()),
+                                   GalvoProtocol::axisCode(target_.y()));
         }
     });
     setAccessibleName(QStringLiteral("轨迹预览"));
@@ -73,6 +73,7 @@ void TrajectoryPreview::setPoints(const QVector<GalvoProtocol::Point>& points)
     scanAnimation_.stop();
     showScanPath_ = false;
     points_ = points;
+    gated_ = false;
     update();
 }
 
@@ -134,23 +135,25 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
                      QStringLiteral("X"));
     painter.drawText(QRectF(3, origin.y() - 9, 15, 18), Qt::AlignCenter, QStringLiteral("Y"));
 
-    if (handDraw_ && !stroke_.isEmpty() && points_.isEmpty()) {
+    if (handDraw_ && !strokes_.isEmpty() && points_.isEmpty()) {
         painter.setClipRect(plot);
-        QPolygonF line;
-        const double scale = pixelsPerUnit * limit_ / GalvoProtocol::SmallCircleRadius;
-        for (const QPointF& point : stroke_) {
-            line.append(origin + QPointF(point.x(), -point.y()) * scale);
-        }
+        const double scale = pixelsPerUnit * limit_ / GalvoProtocol::FullScaleOffset;
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(trace, 2));
-        if (line.size() == 1) painter.drawEllipse(line.first(), 3, 3);
-        else painter.drawPolyline(line);
+        for (const auto& stroke : strokes_) {
+            QPolygonF line;
+            for (const QPointF& point : stroke) {
+                line.append(origin + QPointF(point.x(), -point.y()) * scale);
+            }
+            if (line.size() == 1) painter.drawEllipse(line.first(), 3, 3);
+            else painter.drawPolyline(line);
+        }
         return;
     }
     if (manual_) {
         painter.setClipRect(plot);
         const QPointF marker = origin + QPointF(target_.x(), -target_.y())
-                             * (pixelsPerUnit / GalvoProtocol::SmallCircleRadius);
+                             * (pixelsPerUnit / GalvoProtocol::FullScaleOffset);
         painter.setPen(QPen(trace, 2));
         painter.drawEllipse(marker, 5, 5);
         painter.drawLine(marker - QPointF(9, 0), marker + QPointF(9, 0));
@@ -163,12 +166,28 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
 
     painter.setClipRect(plot);
     painter.setRenderHint(QPainter::Antialiasing);
-    const qreal pixelsPerCode = pixelsPerUnit / GalvoProtocol::SmallCircleRadius;
+    const qreal pixelsPerCode = pixelsPerUnit / GalvoProtocol::FullScaleOffset;
     QPolygonF plotPoints;
     plotPoints.reserve(points_.size());
     for (const auto& point : points_) {
         plotPoints.append(origin + QPointF(point.x - GalvoProtocol::Center,
                                            GalvoProtocol::Center - point.y) * pixelsPerCode);
+    }
+
+    if (gated_) {
+        const qreal progress = showScanPath_
+            ? scanAnimation_.currentValue().toReal() * plotPoints.size() : plotPoints.size();
+        for (qsizetype i = 0; i < plotPoints.size(); ++i) {
+            const bool lit = i + 1 < plotPoints.size() && points_[i].laserOn;
+            const qreal fraction = qBound(0.0, progress - i, 1.0);
+            if (showScanPath_ && fraction <= 0) break;
+            painter.setPen(QPen(lit ? trace : axes, lit ? 2.0 : 1.0,
+                                lit ? Qt::SolidLine : Qt::DashLine));
+            const QPointF from = plotPoints[i];
+            const QPointF to = plotPoints[(i + 1) % plotPoints.size()];
+            painter.drawLine(from, from + (to - from) * fraction);
+        }
+        return;
     }
 
     QColor pointColor = trace;
@@ -206,7 +225,7 @@ void TrajectoryPreview::paintEvent(QPaintEvent*)
 void TrajectoryPreview::setManualMode(bool enabled, int amplitude)
 {
     manual_ = enabled;
-    limit_ = qRound(GalvoProtocol::SmallCircleRadius * amplitude / 100.0);
+    limit_ = qRound(GalvoProtocol::FullScaleOffset * amplitude / 100.0);
     heldKeys_.clear();
     dragging_ = false;
     positionPending_ = false;
@@ -225,6 +244,7 @@ void TrajectoryPreview::resetPosition()
     heldKeys_.clear();
     dragging_ = false;
     target_ = {};
+    emit targetChanged(GalvoProtocol::Center, GalvoProtocol::Center);
     positionPending_ = false;
     update();
 }
@@ -233,12 +253,13 @@ void TrajectoryPreview::moveTarget(QPointF point)
     target_ = {qBound(-double(limit_), point.x(), double(limit_)),
                qBound(-double(limit_), point.y(), double(limit_))};
     positionPending_ = true;
+    emit targetChanged(GalvoProtocol::axisCode(target_.x()), GalvoProtocol::axisCode(target_.y()));
     update();
 }
 void TrajectoryPreview::dragTo(QPointF pixel)
 {
     const QRectF plot = QRectF(rect()).adjusted(53, 23, -23, -56);
-    const double scale = qMin(plot.width(), plot.height()) * 0.45 * zoom_ / GalvoProtocol::SmallCircleRadius;
+    const double scale = qMin(plot.width(), plot.height()) * 0.45 * zoom_ / GalvoProtocol::FullScaleOffset;
     const QPointF offset = pixel - plot.center();
     moveTarget({offset.x() / scale, -offset.y() / scale});
 }
@@ -247,7 +268,13 @@ void TrajectoryPreview::mousePressEvent(QMouseEvent* event)
     if (handDraw_ && event->button() == Qt::LeftButton
         && QRectF(rect()).adjusted(53, 23, -23, -56).contains(event->position())) {
         setFocus(Qt::MouseFocusReason);
-        clearStroke();
+        if (strokes_.size() >= GalvoProtocol::MaxPointsPerFrame / 4) {
+            event->accept();
+            return;
+        }
+        strokes_.append(QVector<QPointF>{});
+        setPoints({});
+        emit strokeChanged();
         drawing_ = true;
         appendStroke(event->position());
         event->accept();
@@ -365,9 +392,9 @@ void TrajectoryPreview::setHandDrawMode(bool enabled, int amplitude)
 {
     handDraw_ = enabled;
     drawing_ = false;
-    limit_ = qMax(1, qRound(GalvoProtocol::SmallCircleRadius * amplitude / 100.0));
+    limit_ = qMax(1, qRound(GalvoProtocol::FullScaleOffset * amplitude / 100.0));
     if (enabled) {
-        setToolTip(QStringLiteral("按住左键绘制，松开结束；再次绘制替换上一笔"));
+        setToolTip(QStringLiteral("按住左键绘制，松开结束一笔；可连续绘制多笔"));
     }
     update();
 }
@@ -375,7 +402,7 @@ void TrajectoryPreview::setHandDrawMode(bool enabled, int amplitude)
 void TrajectoryPreview::clearStroke()
 {
     drawing_ = false;
-    stroke_.clear();
+    strokes_.clear();
     setPoints({});
     emit strokeChanged();
 }
@@ -384,45 +411,102 @@ void TrajectoryPreview::appendStroke(QPointF pixel)
 {
     const QRectF plot = QRectF(rect()).adjusted(53, 23, -23, -56);
     const double scale = qMin(plot.width(), plot.height()) * 0.45 * zoom_
-                       * limit_ / GalvoProtocol::SmallCircleRadius;
+                       * limit_ / GalvoProtocol::FullScaleOffset;
     if (scale <= 0) return;
     const QPointF offset = pixel - plot.center();
     const QPointF point(qBound(-1.0, offset.x() / scale, 1.0),
                         qBound(-1.0, -offset.y() / scale, 1.0));
-    if (!stroke_.isEmpty() && QLineF(stroke_.last(), point).length() < 0.002) return;
-    if (stroke_.size() >= GalvoProtocol::MaxPointsPerFrame) return;
-    stroke_.append(point);
+    if (strokes_.isEmpty()) return;
+    auto& stroke = strokes_.last();
+    if (!stroke.isEmpty() && QLineF(stroke.last(), point).length() < 0.002) return;
+    if (stroke.size() >= GalvoProtocol::MaxPointsPerFrame) return;
+    stroke.append(point);
     update();
 }
 
 QVector<GalvoProtocol::Point> TrajectoryPreview::strokePoints(int count, int amplitude, bool closed) const
 {
-    if (drawing_ || stroke_.size() < 2 || count < 2 || count > GalvoProtocol::MaxPointsPerFrame) return {};
-    QVector<QPointF> path = stroke_;
-    if (closed) {
-        path.append(path.first());
-    } else {
-        // Retrace an open stroke so looping playback follows the drawn path back to its start.
-        for (qsizetype i = stroke_.size() - 2; i >= 0; --i) path.append(stroke_[i]);
+    if (drawing_ || count < 2 || count > GalvoProtocol::MaxPointsPerFrame) return {};
+    QVector<QVector<QPointF>> valid;
+    for (const auto& stroke : strokes_) {
+        if (stroke.size() < 2) continue;
+        auto path = stroke;
+        if (closed && path.last() != path.first()) path.append(path.first());
+        valid.append(path);
     }
-    QVector<double> distances{0.0};
-    for (qsizetype i = 1; i < path.size(); ++i) {
-        distances.append(distances.last() + QLineF(path[i - 1], path[i]).length());
+    if (valid.isEmpty()) return {};
+
+    // Alternate lit strokes and blank travel paths, including the return to the first stroke.
+    QVector<QVector<QPointF>> paths;
+    QVector<double> lengths;
+    double totalLength = 0;
+    for (qsizetype i = 0; i < valid.size(); ++i) {
+        paths.append(valid[i]);
+        paths.append(QVector<QPointF>{valid[i].last(), valid[(i + 1) % valid.size()].first()});
     }
-    const double length = distances.last();
-    if (length <= 0) return {};
-    const double radius = GalvoProtocol::SmallCircleRadius * qBound(1, amplitude, 100) / 100.0;
+    for (const auto& path : paths) {
+        double length = 0;
+        for (qsizetype i = 1; i < path.size(); ++i) length += QLineF(path[i - 1], path[i]).length();
+        lengths.append(length);
+        totalLength += length;
+    }
+    if (totalLength <= 0) return {};
+    // At least one segment per path and a final blank endpoint.
+    const int size = qMax(count, int(paths.size()) + 1);
+    if (size > GalvoProtocol::MaxPointsPerFrame) return {};
+    const int extra = size - int(paths.size()) - 1;
+    const double radius = GalvoProtocol::FullScaleOffset * qBound(1, amplitude, 100) / 100.0;
     QVector<GalvoProtocol::Point> points;
-    points.reserve(count);
-    qsizetype segment = 1;
-    for (int i = 0; i < count; ++i) {
-        const double distance = length * i / count;
-        while (segment < path.size() - 1 && distances[segment] <= distance) ++segment;
-        const double span = distances[segment] - distances[segment - 1];
-        const double fraction = span > 0 ? (distance - distances[segment - 1]) / span : 0;
-        const QPointF point = path[segment - 1] * (1 - fraction) + path[segment] * fraction;
-        points.append({static_cast<quint16>(GalvoProtocol::Center + qRound(point.x() * radius)),
-                       static_cast<quint16>(GalvoProtocol::Center + qRound(point.y() * radius))});
+    points.reserve(size);
+    double cumulativeLength = 0;
+    int allocated = 0;
+    for (qsizetype pathIndex = 0; pathIndex < paths.size(); ++pathIndex) {
+        const auto& path = paths[pathIndex];
+        cumulativeLength += lengths[pathIndex];
+        const int cumulativeExtra = pathIndex + 1 == paths.size()
+            ? extra : qRound(extra * cumulativeLength / totalLength);
+        const int steps = 1 + cumulativeExtra - allocated;
+        allocated = cumulativeExtra;
+        QVector<double> distances{0.0};
+        for (qsizetype i = 1; i < path.size(); ++i)
+            distances.append(distances.last() + QLineF(path[i - 1], path[i]).length());
+        qsizetype segment = 1;
+        for (int i = 0; i < steps; ++i) {
+            const double distance = lengths[pathIndex] * i / steps;
+            while (segment < path.size() - 1 && distances[segment] <= distance) ++segment;
+            const double span = distances[segment] - distances[segment - 1];
+            const double fraction = span > 0 ? (distance - distances[segment - 1]) / span : 0;
+            const QPointF point = path[segment - 1] * (1 - fraction) + path[segment] * fraction;
+            points.append({GalvoProtocol::axisCode(point.x() * radius),
+                           GalvoProtocol::axisCode(point.y() * radius), pathIndex % 2 == 0});
+        }
     }
+    points.append({points.first().x, points.first().y, false});
     return points;
+}
+
+int TrajectoryPreview::strokeCount() const
+{
+    int count = 0;
+    for (const auto& stroke : strokes_) if (stroke.size() >= 2) ++count;
+    return count;
+}
+
+void TrajectoryPreview::undoStroke()
+{
+    drawing_ = false;
+    if (!strokes_.isEmpty()) strokes_.removeLast();
+    setPoints({});
+    emit strokeChanged();
+}
+
+void TrajectoryPreview::setGatedPoints(const QVector<GalvoProtocol::Point>& points)
+{
+    setPoints(points);
+    gated_ = true;
+}
+
+void TrajectoryPreview::setTargetPosition(quint16 x, quint16 y)
+{
+    if (manual_) moveTarget(QPointF(int(x) - GalvoProtocol::Center, int(y) - GalvoProtocol::Center));
 }

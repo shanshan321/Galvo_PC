@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <QtMath>
 
 namespace {
 constexpr int ScanInputWidth = 160;
@@ -89,8 +90,8 @@ DrawingControls::DrawingControls(QWidget* parent)
     amplitude_ = new ElaSpinBox(this);
     amplitude_->setFixedWidth(ScanInputWidth);
     amplitude_->setAccessibleName(QStringLiteral("扫描幅度"));
-    amplitude_->setToolTip(QStringLiteral("100% 对应协议小圆的半径 %1 个 DAC 码")
-                               .arg(GalvoProtocol::SmallCircleRadius));
+    amplitude_->setToolTip(QStringLiteral("100% 覆盖每轴 0–65535，中心 32768；最大偏移 %1 码")
+                               .arg(GalvoProtocol::FullScaleOffset));
     amplitude_->setRange(1, 100);
     amplitude_->setSuffix(QStringLiteral("%"));
     amplitude_->setValue(20);
@@ -109,9 +110,14 @@ DrawingControls::DrawingControls(QWidget* parent)
 
     drawingType_ = new ElaComboBox(this);
     auto* drawingType = drawingType_;
-    drawingType->addItems({QStringLiteral("示例图案"), QStringLiteral("键鼠轨迹"),
-                           QStringLiteral("手绘图案"), QStringLiteral("静态图片"),
-                           QStringLiteral("动态画面")});
+    // Keep mode identifiers stable when changing the display order.
+    drawingType->addItem(QStringLiteral("定点绘制"), 5);
+    drawingType->addItem(QStringLiteral("示例图案"), 0);
+    drawingType->addItem(QStringLiteral("键鼠轨迹"), 1);
+    drawingType->addItem(QStringLiteral("手绘图案"), 2);
+    drawingType->addItem(QStringLiteral("静态图片"), 3);
+    drawingType->addItem(QStringLiteral("动态画面"), 4);
+    drawingType->setCurrentIndex(0);
     drawingType->setAccessibleName(QStringLiteral("绘制类型"));
     drawingType->setFixedSize(126, 32);
     pattern_ = new ElaComboBox(this);
@@ -130,13 +136,6 @@ DrawingControls::DrawingControls(QWidget* parent)
     auto* generate = new ElaPushButton(QStringLiteral("生成轨迹"), this);
     send_ = new ElaPushButton(QStringLiteral("发送扫描"), this);
     send_->setEnabled(false);
-    connect(drawingType, &ElaComboBox::currentIndexChanged, this, [this, pattern, generate](int index) {
-        const bool showExample = index == 0;
-        pattern->setVisible(showExample);
-        generate->setEnabled(showExample);
-        emit examplePatternSelected(showExample);
-        emit drawingModeChanged(index);
-    });
     connect(generate, &ElaPushButton::clicked, this, &DrawingControls::generateRequested);
     connect(send_, &ElaPushButton::clicked, this, &DrawingControls::scanRequested);
     actions->addWidget(generate, 1);
@@ -146,14 +145,33 @@ DrawingControls::DrawingControls(QWidget* parent)
     auto* handTools = new QWidget(this);
     auto* handLayout = new QVBoxLayout(handTools);
     handLayout->setContentsMargins(0, 0, 0, 0);
-    auto* instruction = new ElaText(QStringLiteral("按住左键绘制单笔，松开结束；再次绘制替换上一笔"), 13, handTools);
-    instruction->setWordWrap(true);
-    handLayout->addWidget(instruction);
     auto* clearStroke = new ElaPushButton(QStringLiteral("清空手绘"), handTools);
     closeStroke_ = new ElaPushButton(QStringLiteral("闭合路径"), handTools);
     closeStroke_->setCheckable(true);
+    auto* undo = new ElaPushButton(QStringLiteral("撤销上一笔"), handTools);
+    handLayout->addWidget(undo);
+    connect(undo, &ElaPushButton::clicked, this, &DrawingControls::strokeUndoRequested);
     handLayout->addWidget(clearStroke);
     handLayout->addWidget(closeStroke_);
+    auto* delays = parameterForm();
+    onDelay_ = new ElaSpinBox(handTools);
+    offDelay_ = new ElaSpinBox(handTools);
+    onDelay_->setAccessibleName(QStringLiteral("开光等待"));
+    offDelay_->setAccessibleName(QStringLiteral("关光等待"));
+    for (auto* delay : {onDelay_, offDelay_}) {
+        delay->setMinimumWidth(190);
+        delay->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        delay->setRange(0, 255);
+        delay->setValue(1);
+        delay->setSuffix(QStringLiteral(" ×40µs"));
+        connect(delay, &ElaSpinBox::valueChanged, this, &DrawingControls::strokeOptionsChanged);
+    }
+    delays->addRow(new ElaText(QStringLiteral("开光等待"), 14, handTools), onDelay_);
+    delays->addRow(new ElaText(QStringLiteral("关光等待"), 14, handTools), offDelay_);
+    handLayout->addLayout(delays);
+    strokeStatus_ = new ElaText(QStringLiteral("0 笔"), 13, handTools);
+    strokeStatus_->setWordWrap(true);
+    handLayout->addWidget(strokeStatus_);
     layout->addWidget(handTools);
     handTools->hide();
     connect(clearStroke, &ElaPushButton::clicked, this, &DrawingControls::strokeCleared);
@@ -167,12 +185,63 @@ DrawingControls::DrawingControls(QWidget* parent)
         inputSwitch->setText(keyboard ? QStringLiteral("输入方式：键盘") : QStringLiteral("输入方式：鼠标"));
         emit keyboardInputChanged(keyboard);
     });
-    connect(drawingType, &ElaComboBox::currentIndexChanged, this,
-            [handTools, inputSwitch, generate](int mode) {
+    auto* pointTools = new QWidget(this);
+    auto* pointLayout = new QVBoxLayout(pointTools);
+    pointLayout->setContentsMargins(0, 0, 0, 0);
+    auto* coordinateForm = parameterForm();
+    xCoordinate_ = new ElaSpinBox(pointTools);
+    yCoordinate_ = new ElaSpinBox(pointTools);
+    xCoordinate_->setAccessibleName(QStringLiteral("X坐标"));
+    yCoordinate_->setAccessibleName(QStringLiteral("Y坐标"));
+    for (auto* coordinate : {xCoordinate_, yCoordinate_}) {
+        coordinate->setRange(0, 65535);
+        coordinate->setValue(GalvoProtocol::Center);
+        coordinate->setKeyboardTracking(false);
+    }
+    coordinateForm->addRow(new ElaText(QStringLiteral("X"), 14, pointTools), xCoordinate_);
+    coordinateForm->addRow(new ElaText(QStringLiteral("Y"), 14, pointTools), yCoordinate_);
+    pointLayout->addLayout(coordinateForm);
+    auto* center = new ElaPushButton(QStringLiteral("回中心"), pointTools);
+    pointLayout->addWidget(center);
+    layout->addWidget(pointTools);
+    const auto submitPosition = [this] {
+        emit coordinateRequested(xCoordinate_->value(), yCoordinate_->value());
+    };
+    connect(xCoordinate_, &ElaSpinBox::valueChanged, this, submitPosition);
+    connect(yCoordinate_, &ElaSpinBox::valueChanged, this, submitPosition);
+    connect(center, &ElaPushButton::clicked, this, [this] {
+        setTargetPosition(GalvoProtocol::Center, GalvoProtocol::Center);
+        emit coordinateRequested(GalvoProtocol::Center, GalvoProtocol::Center);
+    });
+    const auto updateCoordinateRange = [this] {
+        const int offset = qRound(GalvoProtocol::FullScaleOffset * amplitudePercent() / 100.0);
+        const int minimum = GalvoProtocol::axisCode(-offset);
+        const int maximum = GalvoProtocol::axisCode(offset);
+        const int previousX = xCoordinate_->value();
+        const int previousY = yCoordinate_->value();
+        {
+            const QSignalBlocker blockX(xCoordinate_);
+            const QSignalBlocker blockY(yCoordinate_);
+            xCoordinate_->setRange(minimum, maximum);
+            yCoordinate_->setRange(minimum, maximum);
+        }
+        if (drawingMode() == 5 && (previousX != xCoordinate_->value() || previousY != yCoordinate_->value()))
+            emit coordinateRequested(xCoordinate_->value(), yCoordinate_->value());
+    };
+    connect(amplitude_, &ElaSpinBox::valueChanged, this, updateCoordinateRange);
+    updateCoordinateRange();
+    const auto updateDrawingMode = [this, pattern, handTools, inputSwitch, generate, pointTools] {
+        const int mode = drawingMode();
+        pointTools->setVisible(mode == 5);
+        pattern->setVisible(mode == 0);
         handTools->setVisible(mode == 2);
         inputSwitch->setVisible(mode == 1);
         generate->setEnabled(mode == 0 || mode == 2);
-    });
+        emit examplePatternSelected(mode == 0);
+        emit drawingModeChanged(mode);
+    };
+    connect(drawingType, &ElaComboBox::currentIndexChanged, this, updateDrawingMode);
+    updateDrawingMode();
     layout->addLayout(actions);
 }
 
@@ -205,7 +274,7 @@ void DrawingControls::setDeviceState(bool connected, bool busy, bool laserEnable
 int DrawingControls::patternIndex() const { return pattern_->currentIndex(); }
 
 
-int DrawingControls::drawingMode() const { return drawingType_->currentIndex(); }
+int DrawingControls::drawingMode() const { return drawingType_->currentData().toInt(); }
 void DrawingControls::adjustBrightness(int delta)
 {
     if (brightness_->isEnabled()) brightness_->setValue(qBound(0, brightness_->value() + delta, 100));
@@ -219,3 +288,15 @@ bool DrawingControls::closedStroke() const
 {
     return closeStroke_->isChecked();
 }
+
+void DrawingControls::setTargetPosition(quint16 x, quint16 y)
+{
+    const QSignalBlocker blockX(xCoordinate_);
+    const QSignalBlocker blockY(yCoordinate_);
+    xCoordinate_->setValue(x);
+    yCoordinate_->setValue(y);
+}
+
+int DrawingControls::onDelay() const { return onDelay_->value(); }
+int DrawingControls::offDelay() const { return offDelay_->value(); }
+void DrawingControls::setStrokeStatus(const QString& text) { strokeStatus_->setText(text); }

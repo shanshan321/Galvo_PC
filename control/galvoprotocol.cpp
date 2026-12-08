@@ -11,6 +11,11 @@ void appendWord(QByteArray& frame, quint16 word)
 }
 }
 
+quint16 GalvoProtocol::axisCode(double offset)
+{
+    return static_cast<quint16>(qBound(0, Center + qRound(offset), 65535));
+}
+
 int GalvoProtocol::pointsForFps(int fps)
 {
     return qRound(double(PointsPerSecond) / qBound(1, fps, PointsPerSecond));
@@ -22,13 +27,13 @@ QVector<GalvoProtocol::Point> GalvoProtocol::smallCircle(int pointCount, int amp
         return {};
     }
 
-    const double radius = SmallCircleRadius * qBound(0, amplitudePercent, 100) / 100.0;
+    const double radius = FullScaleOffset * qBound(0, amplitudePercent, 100) / 100.0;
     QVector<Point> points;
     points.reserve(pointCount);
     for (int i = 0; i < pointCount; ++i) {
         const double angle = qDegreesToRadians(360.0 * i / pointCount);
-        points.append(Point{static_cast<quint16>(Center + qRound(radius * qSin(angle))),
-                            static_cast<quint16>(Center + qRound(radius * qCos(angle)))});
+        points.append(Point{axisCode(radius * qSin(angle)),
+                            axisCode(radius * qCos(angle))});
     }
     return points;
 }
@@ -79,7 +84,7 @@ QVector<GalvoProtocol::Point> GalvoProtocol::shape(int pattern, int pointCount, 
     if (pointCount < sides || pointCount > MaxPointsPerFrame) {
         return {};
     }
-    const double radius = SmallCircleRadius * qBound(0, amplitudePercent, 100) / 100.0;
+    const double radius = FullScaleOffset * qBound(0, amplitudePercent, 100) / 100.0;
     QVector<QPointF> vertices;
     if (sides == 4) {
         vertices = {{-radius, radius}, {radius, radius}, {radius, -radius}, {-radius, -radius}};
@@ -95,9 +100,32 @@ QVector<GalvoProtocol::Point> GalvoProtocol::shape(int pattern, int pointCount, 
             const double fraction = double(i) / samples;
             const QPointF point = vertices[side] * (1 - fraction)
                                 + vertices[(side + 1) % sides] * fraction;
-            points.append({static_cast<quint16>(Center + qRound(point.x())),
-                           static_cast<quint16>(Center + qRound(point.y()))});
+            points.append({axisCode(point.x()),
+                           axisCode(point.y())});
         }
     }
     return points;
+}
+
+QByteArray GalvoProtocol::gatedCoordinates(const QVector<Point>& points, quint8 onDelay, quint8 offDelay)
+{
+    if (points.isEmpty() || points.size() > MaxPointsPerFrame) return {};
+    QByteArray frame = QByteArray::fromHex("FFFFFFFE");
+    appendWord(frame, static_cast<quint16>(points.size()));
+    frame.append(static_cast<char>(onDelay));
+    frame.append(static_cast<char>(offDelay));
+    for (const auto& point : points) {
+        appendWord(frame, point.x);
+        appendWord(frame, point.y);
+        frame.append(point.laserOn ? char(1) : char(0));
+    }
+    quint16 crc = 0xFFFF;
+    for (qsizetype i = 2; i < frame.size(); ++i) {
+        crc ^= static_cast<quint16>(static_cast<quint8>(frame[i])) << 8;
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = static_cast<quint16>((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
+        }
+    }
+    appendWord(frame, crc);
+    return frame;
 }

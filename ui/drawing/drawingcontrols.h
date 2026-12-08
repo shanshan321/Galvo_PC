@@ -3,6 +3,7 @@
 
 #include <QFrame>
 
+class ElaText;
 class ElaComboBox;
 class ElaPushButton;
 class ElaSlider;
@@ -16,8 +17,12 @@ class DrawingControls : public QFrame
 public:
     explicit DrawingControls(QWidget* parent = nullptr);
 
+    void setTargetPosition(quint16 x, quint16 y);
     int drawingMode() const;
     bool closedStroke() const;
+    int onDelay() const;
+    int offDelay() const;
+    void setStrokeStatus(const QString& text);
     void adjustBrightness(int delta);
     void toggleLaser();
     int patternIndex() const;
@@ -27,10 +32,12 @@ public:
     void setDeviceState(bool connected, bool busy, bool laserEnabled, bool hasTrajectory);
 
 signals:
+    void coordinateRequested(quint16 x, quint16 y);
     void scanParametersChanged();
     void examplePatternSelected(bool selected);
     void drawingModeChanged(int mode);
     void strokeCleared();
+    void strokeUndoRequested();
     void strokeOptionsChanged();
     void keyboardInputChanged(bool keyboard);
     void generateRequested();
@@ -39,6 +46,11 @@ signals:
     void brightnessChanged(int percent);
 
 private:
+    ElaSpinBox* xCoordinate_;
+    ElaSpinBox* yCoordinate_;
+    ElaSpinBox* onDelay_;
+    ElaSpinBox* offDelay_;
+    ElaText* strokeStatus_;
     ElaPushButton* closeStroke_;
     ElaComboBox* drawingType_;
     ElaComboBox* pattern_;

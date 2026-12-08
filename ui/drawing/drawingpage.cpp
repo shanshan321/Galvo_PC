@@ -87,9 +87,12 @@ QFrame* DrawingPage::createPreviewPanel()
         const int points = GalvoProtocol::pointsForFps(controls->targetFps());
         const double fpsEstimate = double(GalvoProtocol::PointsPerSecond) / points;
         pointCount->setText(QStringLiteral("每帧点数  %1").arg(points));
-        estimatedFps->setText(QStringLiteral("预计帧率  %1 FPS").arg(fpsEstimate, 0, 'f', 1));
+        estimatedFps->setText((controls->drawingMode() == 2
+            ? QStringLiteral("基准帧率  %1 FPS（未计等待）")
+            : QStringLiteral("预计帧率  %1 FPS")).arg(fpsEstimate, 0, 'f', 1));
     };
     connect(controls_, &DrawingControls::scanParametersChanged, panel, updatePreviewMetrics);
+    connect(controls_, &DrawingControls::drawingModeChanged, panel, updatePreviewMetrics);
     updatePreviewMetrics();
 
     auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
@@ -144,7 +147,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     });
     connect(stop_, &ElaPushButton::clicked, &controller_, &GalvoController::stop);
     connect(controls_, &DrawingControls::laserRequested, this, [this](bool enabled) {
-        if (controls_->drawingMode() == 1) {
+        if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5) {
             desiredLaser_ = enabled;
             laserPending_ = true;
         } else {
@@ -152,7 +155,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         }
     });
     connect(controls_, &DrawingControls::brightnessChanged, this, [this](int percent) {
-        if (controls_->drawingMode() == 1) brightnessPending_ = true;
+        if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5) brightnessPending_ = true;
         else controller_.setBrightness(percent);
     });
     connect(preview_, &TrajectoryPreview::brightnessRequested, controls_, &DrawingControls::adjustBrightness);
@@ -163,6 +166,8 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
             updateDeviceControls();
         }
     });
+    connect(controls_, &DrawingControls::coordinateRequested, preview_, &TrajectoryPreview::setTargetPosition);
+    connect(preview_, &TrajectoryPreview::targetChanged, controls_, &DrawingControls::setTargetPosition);
     connect(preview_, &TrajectoryPreview::positionRequested, this, [this](quint16 x, quint16 y) {
         if (controller_.isOpen() && !controller_.isStopping() && !controller_.isDisconnecting()) {
             manualPoint_ = {x, y};
@@ -179,7 +184,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     connect(stop_, &ElaPushButton::clicked, this, resetManual);
     connect(controls_, &DrawingControls::drawingModeChanged, this, [this, resetManual](int mode) {
         resetManual();
-        preview_->setManualMode(mode == 1, controls_->amplitudePercent());
+        preview_->setManualMode((mode == 1 || mode == 5), controls_->amplitudePercent());
         preview_->setHandDrawMode(mode == 2, controls_->amplitudePercent());
         if (mode == 1) preview_->setFocus();
     });
@@ -191,7 +196,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     auto* manualSender = new QTimer(this);
     manualSender->setInterval(10);
     connect(manualSender, &QTimer::timeout, this, [this] {
-        if (controls_->drawingMode() != 1 || !controller_.isOpen() || controller_.isBusy()
+        if ((controls_->drawingMode() != 1 && controls_->drawingMode() != 5) || !controller_.isOpen() || controller_.isBusy()
             || controller_.isStopping() || controller_.isDisconnecting()) return;
         if (laserPending_ && !desiredLaser_) {
             laserPending_ = false;
@@ -211,6 +216,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     connect(controls_, &DrawingControls::generateRequested, this, &DrawingPage::generateTrajectory);
     connect(controls_, &DrawingControls::keyboardInputChanged, preview_, &TrajectoryPreview::setKeyboardInput);
     connect(controls_, &DrawingControls::strokeCleared, preview_, &TrajectoryPreview::clearStroke);
+    connect(controls_, &DrawingControls::strokeUndoRequested, preview_, &TrajectoryPreview::undoStroke);
     const auto invalidateStroke = [this] {
         if (controls_->drawingMode() == 2) {
             points_.clear();
@@ -219,7 +225,13 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     };
     connect(preview_, &TrajectoryPreview::strokeChanged, this, invalidateStroke);
     connect(controls_, &DrawingControls::strokeOptionsChanged, this, invalidateStroke);
-    connect(controls_, &DrawingControls::scanRequested, this, [this] { controller_.sendScan(points_); });
+    connect(controls_, &DrawingControls::scanRequested, this, [this] {
+        if (controls_->drawingMode() == 2) {
+            controller_.sendGatedScan(points_, controls_->onDelay(), controls_->offDelay());
+        } else {
+            controller_.sendScan(points_);
+        }
+    });
     connect(controls_, &DrawingControls::examplePatternSelected, this, [this](bool selected) {
         if (selected) {
             generateTrajectory();
@@ -230,7 +242,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     });
     connect(controls_, &DrawingControls::scanParametersChanged, this, [this] {
         points_.clear();
-        if (controls_->drawingMode() == 1)
+        if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5)
             preview_->setManualMode(true, controls_->amplitudePercent());
         if (controls_->drawingMode() == 2)
             preview_->setHandDrawMode(true, controls_->amplitudePercent());
@@ -239,6 +251,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     connect(&controller_, &GalvoController::stateChanged, this, &DrawingPage::updateDeviceControls);
     connect(&controller_, &GalvoController::disconnected, this, &DrawingPage::refreshPorts);
     refreshPorts();
+    preview_->setManualMode(controls_->drawingMode() == 5, controls_->amplitudePercent());
     generateTrajectory();
 
     applyTheme(this, eTheme->getThemeMode());
@@ -279,7 +292,16 @@ void DrawingPage::generateTrajectory()
 
 void DrawingPage::updateTrajectoryPreview()
 {
-    preview_->setPoints(points_);
+    if (controls_->drawingMode() == 2) {
+        preview_->setGatedPoints(points_);
+        controls_->setStrokeStatus(points_.isEmpty()
+            ? QStringLiteral("%1 笔 · 点击生成轨迹").arg(preview_->strokeCount())
+            : QStringLiteral("%1 笔 · %2 点 · 基准 %3 FPS（未计等待）")
+                .arg(preview_->strokeCount()).arg(points_.size())
+                .arg(double(GalvoProtocol::PointsPerSecond) / points_.size(), 0, 'f', 1));
+    } else {
+        preview_->setPoints(points_);
+    }
     scanPathButton_->setEnabled(points_.size() > 1);
     updateDeviceControls();
 }
@@ -293,7 +315,7 @@ void DrawingPage::updateDeviceControls()
     connectButton_->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
     connectButton_->setEnabled(!disconnecting && (connected || ports_->currentData().isValid()));
     stop_->setEnabled(connected && !controller_.isStopping());
-    const bool manual = controls_->drawingMode() == 1;
+    const bool manual = controls_->drawingMode() == 1 || controls_->drawingMode() == 5;
     controls_->setDeviceState(connected, manual ? controller_.isStopping() || disconnecting : controller_.isBusy(),
                              manual ? desiredLaser_ : controller_.isLaserEnabled(), !manual && !points_.isEmpty());
 }

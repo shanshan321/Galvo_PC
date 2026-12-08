@@ -225,3 +225,12 @@ void GalvoController::sendPosition(GalvoProtocol::Point point)
     if (isOpen() && !isBusy() && !isDisconnecting())
         send(Transfer::Scan, GalvoProtocol::coordinates({point}), QString());
 }
+
+void GalvoController::sendGatedScan(const QVector<GalvoProtocol::Point>& points, quint8 onDelay, quint8 offDelay)
+{
+    if (!isOpen() || isBusy() || isDisconnecting()) return;
+    const auto frame = GalvoProtocol::gatedCoordinates(points, onDelay, offDelay);
+    if (!frame.isEmpty()) {
+        send(Transfer::Scan, frame, QStringLiteral("%1 点逐点出光轨迹已发送").arg(points.size()));
+    }
+}
