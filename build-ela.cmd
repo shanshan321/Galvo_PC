@@ -12,5 +12,7 @@ if errorlevel 1 (
 )
 cmake --preset windows-release
 if errorlevel 1 exit /b %errorlevel%
-cmake --build --preset windows-release
+set "buildOptions="
+if /i "%~1"=="--clean-first" set "buildOptions=--clean-first"
+cmake --build --preset windows-release %buildOptions%
 exit /b %errorlevel%

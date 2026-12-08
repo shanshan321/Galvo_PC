@@ -27,11 +27,13 @@ build-ela.cmd
 
 The tracked CMakePresets.json contains no machine-specific paths.
 Local overrides can go in CMakeUserPresets.json, which is ignored by Git.
-Output: build/windows-release/LBGD.exe.
+The build produces `build/windows-release/Galvo_PC.exe` and copies `ElaWidgetTools.dll` next to it.
 
-Qt Creator supplies the Qt runtime environment when running the application.
-To run from Explorer, deploy with the matching Qt 6.6.3 windeployqt tool.
-ElaWidgetTools.dll is automatically copied next to LBGD.exe after building.
+## Windows release package
+
+Double-click `package-windows.cmd` in File Explorer. It locates Qt 6.6.3 MSVC x64, the Visual Studio x64 tools, CMake and Ninja. For a custom Qt installation, set `QT_ROOT` to the kit directory if automatic discovery cannot find it.
+
+The launcher performs a clean Release build and creates `out/Galvo_IDEA-windows-x64.zip` with the Qt, ElaWidgetTools and MSVC runtime files. Extract the entire `Galvo_IDEA` folder and open `Galvo_PC.exe` inside it. For unattended runs, use `package-windows.cmd --no-pause`.
 
 ## Structure
 
