@@ -3,12 +3,15 @@
 
 #include <QFrame>
 
+enum class TextStyle;
+
 class ElaText;
 class ElaComboBox;
 class ElaPushButton;
 class ElaSlider;
 class ElaSpinBox;
 class ElaToggleSwitch;
+class ElaPlainTextEdit;
 
 class DrawingControls : public QFrame
 {
@@ -19,14 +22,21 @@ public:
 
     void setTargetPosition(quint16 x, quint16 y);
     int drawingMode() const;
+    QString drawingText() const;
+    TextStyle textStyle() const;
+    int textSpacing() const;
     bool closedStroke() const;
     int onDelay() const;
     int offDelay() const;
+    int startHold() const;
+    int endHold() const;
+    void setStrokeDelaysEnabled(bool enabled);
     void setStrokeStatus(const QString& text);
     void adjustBrightness(int delta);
     void toggleLaser();
     int patternIndex() const;
     int targetFps() const;
+    int rotationRpm() const;
     int amplitudePercent() const;
     int brightnessPercent() const;
     void setDeviceState(bool connected, bool busy, bool laserEnabled, bool hasTrajectory);
@@ -36,6 +46,7 @@ signals:
     void scanParametersChanged();
     void examplePatternSelected(bool selected);
     void drawingModeChanged(int mode);
+    void drawingTextChanged();
     void strokeCleared();
     void strokeUndoRequested();
     void strokeOptionsChanged();
@@ -48,13 +59,19 @@ signals:
 private:
     ElaSpinBox* xCoordinate_;
     ElaSpinBox* yCoordinate_;
+    ElaSpinBox* startHold_;
+    ElaSpinBox* endHold_;
     ElaSpinBox* onDelay_;
     ElaSpinBox* offDelay_;
     ElaText* strokeStatus_;
     ElaPushButton* closeStroke_;
     ElaComboBox* drawingType_;
+    ElaPlainTextEdit* textInput_;
+    ElaComboBox* textStyle_;
+    ElaSpinBox* textSpacing_;
     ElaComboBox* pattern_;
     ElaSpinBox* targetFps_;
+    ElaSpinBox* rotationRpm_;
     ElaSpinBox* amplitude_;
     ElaSlider* brightness_;
     ElaToggleSwitch* laserSwitch_;

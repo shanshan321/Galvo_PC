@@ -1,7 +1,10 @@
 #include "drawingcontrols.h"
+#include "control/cubetrajectory.h"
 #include "control/galvoprotocol.h"
+#include "control/texttrajectory.h"
 
 #include "ElaComboBox.h"
+#include "ElaPlainTextEdit.h"
 #include "ElaPushButton.h"
 #include "ElaSlider.h"
 #include "ElaSpinBox.h"
@@ -39,7 +42,7 @@ DrawingControls::DrawingControls(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("drawingPanel"));
-    setFixedWidth(320);
+    setMinimumWidth(300);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(17, 16, 17, 16);
     layout->setSpacing(12);
@@ -98,6 +101,14 @@ DrawingControls::DrawingControls(QWidget* parent)
 
     scan->addRow(new ElaText(QStringLiteral("目标帧率"), 14, this), targetFps_);
     scan->addRow(new ElaText(QStringLiteral("扫描幅度"), 14, this), amplitude_);
+    rotationRpm_ = new ElaSpinBox(this);
+    rotationRpm_->setFixedWidth(ScanInputWidth);
+    rotationRpm_->setAccessibleName(QStringLiteral("旋转速度"));
+    rotationRpm_->setRange(CubeTrajectory::MinRpm, CubeTrajectory::MaxRpm);
+    rotationRpm_->setValue(CubeTrajectory::DefaultRpm);
+    rotationRpm_->setSuffix(QStringLiteral(" 转/分"));
+    scan->addRow(new ElaText(QStringLiteral("旋转速度"), 14, this), rotationRpm_);
+    connect(rotationRpm_, &ElaSpinBox::valueChanged, this, &DrawingControls::scanParametersChanged);
     connect(targetFps_, &ElaSpinBox::valueChanged, this, &DrawingControls::scanParametersChanged);
     connect(amplitude_, &ElaSpinBox::valueChanged, this, &DrawingControls::scanParametersChanged);
     layout->addLayout(scan);
@@ -115,6 +126,7 @@ DrawingControls::DrawingControls(QWidget* parent)
     drawingType->addItem(QStringLiteral("示例图案"), 0);
     drawingType->addItem(QStringLiteral("键鼠轨迹"), 1);
     drawingType->addItem(QStringLiteral("手绘图案"), 2);
+    drawingType->addItem(QStringLiteral("文本输入"), 6);
     drawingType->addItem(QStringLiteral("静态图片"), 3);
     drawingType->addItem(QStringLiteral("动态画面"), 4);
     drawingType->setCurrentIndex(0);
@@ -131,6 +143,39 @@ DrawingControls::DrawingControls(QWidget* parent)
     typeRow->addWidget(pattern);
     typeRow->addStretch();
     layout->addLayout(typeRow);
+
+    auto* textTools = new QWidget(this);
+    auto* textLayout = new QVBoxLayout(textTools);
+    textLayout->setContentsMargins(0, 0, 0, 0);
+    textLayout->setSpacing(6);
+    textLayout->addWidget(new ElaText(QStringLiteral("绘制文本"), 14, textTools));
+    textInput_ = new ElaPlainTextEdit(textTools);
+    textInput_->setAccessibleName(QStringLiteral("绘制文本"));
+    textInput_->setPlaceholderText(QStringLiteral("请输入要绘制的文字，支持换行"));
+    textInput_->setFixedHeight(72);
+    textLayout->addWidget(textInput_);
+    auto* textOptions = new QHBoxLayout;
+    textStyle_ = new ElaComboBox(textTools);
+    textStyle_->setAccessibleName(QStringLiteral("文字字形"));
+    textStyle_->addItem(QStringLiteral("自动字形"), int(TextStyle::Automatic));
+    textStyle_->addItem(QStringLiteral("单线字"), int(TextStyle::SingleLine));
+    textStyle_->addItem(QStringLiteral("轮廓字"), int(TextStyle::Outline));
+    textStyle_->setToolTip(QStringLiteral("自动字形优先使用单线字，中文和其他字符使用系统字形轮廓"));
+    textSpacing_ = new ElaSpinBox(textTools);
+    textSpacing_->setAccessibleName(QStringLiteral("字间距"));
+    textSpacing_->setRange(90, 180);
+    textSpacing_->setValue(100);
+    textSpacing_->setSuffix(QStringLiteral("%"));
+    textSpacing_->setFixedWidth(105);
+    textOptions->addWidget(textStyle_, 1);
+    textOptions->addWidget(new ElaText(QStringLiteral("字间距"), 14, textTools));
+    textOptions->addWidget(textSpacing_);
+    textLayout->addLayout(textOptions);
+    connect(textStyle_, &ElaComboBox::currentIndexChanged, this, &DrawingControls::drawingTextChanged);
+    connect(textSpacing_, &ElaSpinBox::valueChanged, this, &DrawingControls::drawingTextChanged);
+    layout->addWidget(textTools);
+    textTools->hide();
+    connect(textInput_, &ElaPlainTextEdit::textChanged, this, &DrawingControls::drawingTextChanged);
 
     auto* actions = new QHBoxLayout;
     auto* generate = new ElaPushButton(QStringLiteral("生成轨迹"), this);
@@ -153,9 +198,12 @@ DrawingControls::DrawingControls(QWidget* parent)
     connect(undo, &ElaPushButton::clicked, this, &DrawingControls::strokeUndoRequested);
     handLayout->addWidget(clearStroke);
     handLayout->addWidget(closeStroke_);
+    auto* timingTools = new QWidget(this);
+    auto* timingLayout = new QVBoxLayout(timingTools);
+    timingLayout->setContentsMargins(0, 0, 0, 0);
     auto* delays = parameterForm();
-    onDelay_ = new ElaSpinBox(handTools);
-    offDelay_ = new ElaSpinBox(handTools);
+    onDelay_ = new ElaSpinBox(timingTools);
+    offDelay_ = new ElaSpinBox(timingTools);
     onDelay_->setAccessibleName(QStringLiteral("开光等待"));
     offDelay_->setAccessibleName(QStringLiteral("关光等待"));
     for (auto* delay : {onDelay_, offDelay_}) {
@@ -166,14 +214,36 @@ DrawingControls::DrawingControls(QWidget* parent)
         delay->setSuffix(QStringLiteral(" ×40µs"));
         connect(delay, &ElaSpinBox::valueChanged, this, &DrawingControls::strokeOptionsChanged);
     }
-    delays->addRow(new ElaText(QStringLiteral("开光等待"), 14, handTools), onDelay_);
-    delays->addRow(new ElaText(QStringLiteral("关光等待"), 14, handTools), offDelay_);
-    handLayout->addLayout(delays);
-    strokeStatus_ = new ElaText(QStringLiteral("0 笔"), 13, handTools);
+    delays->addRow(new ElaText(QStringLiteral("开光等待"), 14, timingTools), onDelay_);
+    delays->addRow(new ElaText(QStringLiteral("关光等待"), 14, timingTools), offDelay_);
+    timingLayout->addLayout(delays);
+
+    auto* holds = new QHBoxLayout;
+    const auto addHold = [this, timingTools, holds](const QString& label, const QString& tooltip) {
+        auto* column = new QVBoxLayout;
+        column->addWidget(new ElaText(label, 14, timingTools));
+        auto* hold = new ElaSpinBox(timingTools);
+        hold->setAccessibleName(label);
+        hold->setToolTip(tooltip);
+        hold->setRange(0, 255);
+        hold->setValue(1);
+        hold->setSuffix(QStringLiteral(" ×40µs"));
+        hold->setMinimumWidth(126);
+        hold->setMaximumWidth(QWIDGETSIZE_MAX);
+        hold->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(hold, &ElaSpinBox::valueChanged, this, &DrawingControls::strokeOptionsChanged);
+        column->addWidget(hold);
+        holds->addLayout(column, 1);
+        return hold;
+    };
+    startHold_ = addHold(QStringLiteral("起笔保持"), QStringLiteral("出光后在起点额外停留的拍数"));
+    endHold_ = addHold(QStringLiteral("收笔保持"), QStringLiteral("在终点继续出光的拍数"));
+    timingLayout->addLayout(holds);
+    strokeStatus_ = new ElaText(QStringLiteral("0 笔"), 13, timingTools);
     strokeStatus_->setWordWrap(true);
-    handLayout->addWidget(strokeStatus_);
+    timingLayout->addWidget(strokeStatus_);
     layout->addWidget(handTools);
-    handTools->hide();
+    layout->addWidget(timingTools);
     connect(clearStroke, &ElaPushButton::clicked, this, &DrawingControls::strokeCleared);
     connect(closeStroke_, &ElaPushButton::toggled, this, &DrawingControls::strokeOptionsChanged);
     auto* inputSwitch = new ElaPushButton(QStringLiteral("输入方式：鼠标"), this);
@@ -230,13 +300,18 @@ DrawingControls::DrawingControls(QWidget* parent)
     };
     connect(amplitude_, &ElaSpinBox::valueChanged, this, updateCoordinateRange);
     updateCoordinateRange();
-    const auto updateDrawingMode = [this, pattern, handTools, inputSwitch, generate, pointTools] {
+    const auto updateDrawingMode = [this, pattern, handTools, inputSwitch, generate, pointTools, textTools, timingTools, scan] {
         const int mode = drawingMode();
         pointTools->setVisible(mode == 5);
         pattern->setVisible(mode == 0);
         handTools->setVisible(mode == 2);
         inputSwitch->setVisible(mode == 1);
-        generate->setEnabled(mode == 0 || mode == 2);
+        textTools->setVisible(mode == 6);
+        timingTools->setVisible(mode == 2 || mode == 6);
+        generate->setEnabled(mode == 0 || mode == 2 || mode == 4 || mode == 6);
+        generate->setText(mode == 4 ? QStringLiteral("重播预览") : QStringLiteral("生成轨迹"));
+        scan->setRowVisible(rotationRpm_, mode == 4);
+        targetFps_->setToolTip(mode == 4 ? QStringLiteral("每秒的正方体姿态数") : QString());
         emit examplePatternSelected(mode == 0);
         emit drawingModeChanged(mode);
     };
@@ -248,6 +323,11 @@ DrawingControls::DrawingControls(QWidget* parent)
 int DrawingControls::targetFps() const
 {
     return targetFps_->value();
+}
+
+int DrawingControls::rotationRpm() const
+{
+    return rotationRpm_->value();
 }
 
 int DrawingControls::amplitudePercent() const
@@ -275,6 +355,17 @@ int DrawingControls::patternIndex() const { return pattern_->currentIndex(); }
 
 
 int DrawingControls::drawingMode() const { return drawingType_->currentData().toInt(); }
+QString DrawingControls::drawingText() const { return textInput_->toPlainText(); }
+
+TextStyle DrawingControls::textStyle() const
+{
+    return static_cast<TextStyle>(textStyle_->currentData().toInt());
+}
+
+int DrawingControls::textSpacing() const
+{
+    return textSpacing_->value();
+}
 void DrawingControls::adjustBrightness(int delta)
 {
     if (brightness_->isEnabled()) brightness_->setValue(qBound(0, brightness_->value() + delta, 100));
@@ -299,4 +390,13 @@ void DrawingControls::setTargetPosition(quint16 x, quint16 y)
 
 int DrawingControls::onDelay() const { return onDelay_->value(); }
 int DrawingControls::offDelay() const { return offDelay_->value(); }
+int DrawingControls::startHold() const { return startHold_->value(); }
+int DrawingControls::endHold() const { return endHold_->value(); }
+
+void DrawingControls::setStrokeDelaysEnabled(bool enabled)
+{
+    onDelay_->setEnabled(enabled);
+    offDelay_->setEnabled(enabled);
+}
+
 void DrawingControls::setStrokeStatus(const QString& text) { strokeStatus_->setText(text); }

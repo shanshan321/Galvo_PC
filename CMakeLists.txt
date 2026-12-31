@@ -19,8 +19,16 @@ qt_add_executable(Galvo_PC
     mainwindow.h
     control/galvocontroller.cpp
     control/galvocontroller.h
+    control/cubetrajectory.cpp
+    control/cubetrajectory.h
     control/galvoprotocol.cpp
     control/galvoprotocol.h
+    control/handdrawtrajectory.cpp
+    control/handdrawtrajectory.h
+    control/texttrajectory.cpp
+    control/texttrajectory.h
+    control/scanorientation.cpp
+    control/scanorientation.h
     resources/galvo-app.qrc
     ui/drawing/drawingpage.cpp
     ui/drawing/drawingpage.h
@@ -28,6 +36,8 @@ qt_add_executable(Galvo_PC
     ui/drawing/drawingcontrols.h
     ui/drawing/trajectorypreview.cpp
     ui/drawing/trajectorypreview.h
+    ui/drawing/scanorientationtoolbar.cpp
+    ui/drawing/scanorientationtoolbar.h
     ui/shell/titlebarmenus.cpp
     ui/shell/titlebarmenus.h
 )

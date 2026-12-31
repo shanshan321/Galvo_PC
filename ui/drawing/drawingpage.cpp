@@ -1,10 +1,14 @@
 #include "drawingpage.h"
 #include "drawingcontrols.h"
 #include "trajectorypreview.h"
+#include "scanorientationtoolbar.h"
+#include "control/cubetrajectory.h"
 #include "control/galvocontroller.h"
+#include "control/texttrajectory.h"
 
 #include "ElaComboBox.h"
 #include "ElaPushButton.h"
+#include "ElaScrollArea.h"
 #include "ElaText.h"
 #include "ElaTheme.h"
 #include "ElaToolButton.h"
@@ -14,6 +18,8 @@
 #include <QSerialPortInfo>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+
+#include <utility>
 
 namespace {
 ElaToolButton* makeToolButton(ElaIconType::IconName icon, const QString& name, QWidget* parent)
@@ -77,22 +83,14 @@ QFrame* DrawingPage::createPreviewPanel()
     layout->setSpacing(0);
 
     auto* toolbar = new QHBoxLayout;
-    toolbar->setContentsMargins(12, 10, 12, 10);
-    toolbar->setSpacing(8);
-    auto* pointCount = new ElaText(panel);
-    pointCount->setTextPixelSize(14);
-    auto* estimatedFps = new ElaText(panel);
-    estimatedFps->setTextPixelSize(14);
-    const auto updatePreviewMetrics = [controls = controls_, pointCount, estimatedFps] {
-        const int points = GalvoProtocol::pointsForFps(controls->targetFps());
-        const double fpsEstimate = double(GalvoProtocol::PointsPerSecond) / points;
-        pointCount->setText(QStringLiteral("每帧点数  %1").arg(points));
-        estimatedFps->setText((controls->drawingMode() == 2
-            ? QStringLiteral("基准帧率  %1 FPS（未计等待）")
-            : QStringLiteral("预计帧率  %1 FPS")).arg(fpsEstimate, 0, 'f', 1));
-    };
-    connect(controls_, &DrawingControls::scanParametersChanged, panel, updatePreviewMetrics);
-    connect(controls_, &DrawingControls::drawingModeChanged, panel, updatePreviewMetrics);
+    toolbar->setContentsMargins(6, 10, 6, 10);
+    toolbar->setSpacing(4);
+    pointCount_ = new ElaText(panel);
+    pointCount_->setTextPixelSize(14);
+    pointCount_->setWordWrap(false);
+    estimatedFps_ = new ElaText(panel);
+    estimatedFps_->setTextPixelSize(14);
+    estimatedFps_->setWordWrap(false);
     updatePreviewMetrics();
 
     auto* original = new ElaPushButton(QStringLiteral("原图"), panel);
@@ -103,10 +101,14 @@ QFrame* DrawingPage::createPreviewPanel()
     scanPathButton_->setToolTip(QStringLiteral("用 1 秒动画预览扫描顺序，点击可重新播放"));
     scanPathButton_->setEnabled(false);
 
-    toolbar->addWidget(pointCount);
-    toolbar->addSpacing(10);
-    toolbar->addWidget(estimatedFps);
+    auto* metrics = new QVBoxLayout;
+    metrics->setSpacing(0);
+    metrics->addWidget(pointCount_);
+    metrics->addWidget(estimatedFps_);
+    toolbar->addLayout(metrics);
     toolbar->addStretch();
+    orientationToolbar_ = new ScanOrientationToolbar(panel);
+    toolbar->addWidget(orientationToolbar_);
     toolbar->addWidget(original);
     toolbar->addWidget(scanPathButton_);
     layout->addLayout(toolbar);
@@ -133,7 +135,13 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     body->setSpacing(10);
     controls_ = new DrawingControls(this);
     body->addWidget(createPreviewPanel(), 1);
-    body->addWidget(controls_);
+    auto* controlsScroll = new ElaScrollArea(this);
+    controlsScroll->setAccessibleName(QStringLiteral("绘制控制面板"));
+    controlsScroll->setFixedWidth(320);
+    controlsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    controlsScroll->setWidgetResizable(true);
+    controlsScroll->setWidget(controls_);
+    body->addWidget(controlsScroll);
     layout->addLayout(body, 1);
 
     connect(refresh_, &ElaToolButton::clicked, this, &DrawingPage::refreshPorts);
@@ -145,7 +153,6 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
             controller_.openPort(ports_->currentData().toString(), controls_->brightnessPercent());
         }
     });
-    connect(stop_, &ElaPushButton::clicked, &controller_, &GalvoController::stop);
     connect(controls_, &DrawingControls::laserRequested, this, [this](bool enabled) {
         if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5) {
             desiredLaser_ = enabled;
@@ -168,13 +175,20 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     });
     connect(controls_, &DrawingControls::coordinateRequested, preview_, &TrajectoryPreview::setTargetPosition);
     connect(preview_, &TrajectoryPreview::targetChanged, controls_, &DrawingControls::setTargetPosition);
+    connect(preview_, &TrajectoryPreview::targetChanged, this, [this](quint16 x, quint16 y) {
+        manualPoint_ = {x, y};
+    });
     connect(preview_, &TrajectoryPreview::positionRequested, this, [this](quint16 x, quint16 y) {
         if (controller_.isOpen() && !controller_.isStopping() && !controller_.isDisconnecting()) {
             manualPoint_ = {x, y};
             positionPending_ = true;
         }
     });
+    cubePreviewTimer_.setSingleShot(true);
+    cubePreviewTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&cubePreviewTimer_, &QTimer::timeout, this, &DrawingPage::updateCubePreview);
     const auto resetManual = [this] {
+        cubePreviewTimer_.stop();
         positionPending_ = brightnessPending_ = laserPending_ = false;
         desiredLaser_ = false;
         preview_->resetPosition();
@@ -187,8 +201,10 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         preview_->setManualMode((mode == 1 || mode == 5), controls_->amplitudePercent());
         preview_->setHandDrawMode(mode == 2, controls_->amplitudePercent());
         if (mode == 1) preview_->setFocus();
+        if (mode == 4) generateTrajectory();
     });
     connect(&controller_, &GalvoController::disconnected, this, [this] {
+        cubePreviewTimer_.stop();
         positionPending_ = brightnessPending_ = laserPending_ = false;
         desiredLaser_ = false;
         preview_->resetPosition();
@@ -206,13 +222,18 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
             controller_.setBrightness(controls_->brightnessPercent());
         } else if (positionPending_) {
             positionPending_ = false;
-            controller_.sendPosition(manualPoint_);
+            controller_.sendPosition(orientationToolbar_->orientation().map(manualPoint_));
         } else if (laserPending_) {
             laserPending_ = false;
             controller_.setLaserEnabled(desiredLaser_);
         }
     });
     manualSender->start();
+    connect(orientationToolbar_, &ScanOrientationToolbar::orientationChanged, this, [this] {
+        if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5) {
+            positionPending_ = true;
+        }
+    });
     connect(controls_, &DrawingControls::generateRequested, this, &DrawingPage::generateTrajectory);
     connect(controls_, &DrawingControls::keyboardInputChanged, preview_, &TrajectoryPreview::setKeyboardInput);
     connect(controls_, &DrawingControls::strokeCleared, preview_, &TrajectoryPreview::clearStroke);
@@ -224,12 +245,26 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         }
     };
     connect(preview_, &TrajectoryPreview::strokeChanged, this, invalidateStroke);
-    connect(controls_, &DrawingControls::strokeOptionsChanged, this, invalidateStroke);
+    const auto invalidateText = [this] {
+        if (controls_->drawingMode() == 6) {
+            points_.clear();
+            updateTrajectoryPreview();
+        }
+    };
+    connect(controls_, &DrawingControls::drawingTextChanged, this, invalidateText);
+    connect(controls_, &DrawingControls::strokeOptionsChanged, this, [this] {
+        points_.clear();
+        updateTrajectoryPreview();
+    });
     connect(controls_, &DrawingControls::scanRequested, this, [this] {
-        if (controls_->drawingMode() == 2) {
-            controller_.sendGatedScan(points_, controls_->onDelay(), controls_->offDelay());
+        const auto outputPoints = orientationToolbar_->orientation().map(points_);
+        if (pathCount_ > 1) {
+            controller_.sendGatedScan(outputPoints, controls_->onDelay(), controls_->offDelay());
         } else {
-            controller_.sendScan(points_);
+            controller_.sendScan(outputPoints);
+            if (controls_->drawingMode() == 4 && !outputPoints.isEmpty()) {
+                startCubePreview();
+            }
         }
     });
     connect(controls_, &DrawingControls::examplePatternSelected, this, [this](bool selected) {
@@ -241,6 +276,10 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         }
     });
     connect(controls_, &DrawingControls::scanParametersChanged, this, [this] {
+        if (controls_->drawingMode() == 4) {
+            generateTrajectory();
+            return;
+        }
         points_.clear();
         if (controls_->drawingMode() == 1 || controls_->drawingMode() == 5)
             preview_->setManualMode(true, controls_->amplitudePercent());
@@ -280,29 +319,139 @@ void DrawingPage::refreshPorts()
 void DrawingPage::generateTrajectory()
 {
     const int count = GalvoProtocol::pointsForFps(controls_->targetFps());
-    if (controls_->drawingMode() == 2) {
-        points_ = preview_->strokePoints(count, controls_->amplitudePercent(), controls_->closedStroke());
-    } else if (controls_->drawingMode() == 0) {
+    const int mode = controls_->drawingMode();
+    pathCount_ = 0;
+    QString error;
+    if (mode == 0) {
         points_ = GalvoProtocol::shape(controls_->patternIndex(), count, controls_->amplitudePercent());
+    } else if (mode == 4) {
+        auto loop = CubeTrajectory::rotatingCube(controls_->amplitudePercent(), controls_->targetFps(),
+                                                controls_->rotationRpm());
+        points_ = std::move(loop.points);
+        cubePoseCount_ = loop.poseCount;
+        startCubePreview();
+    } else if (mode == 2 || mode == 6) {
+        HandDrawTrajectory trajectory;
+        if (mode == 2) {
+            trajectory = preview_->strokeTrajectory(count, controls_->amplitudePercent(),
+                                                    controls_->closedStroke(),
+                                                    controls_->startHold(), controls_->endHold());
+        } else {
+            const auto text = buildTextPaths(controls_->drawingText(), controls_->textStyle(),
+                                             controls_->textSpacing());
+            error = text.error;
+            if (error.isEmpty()) {
+                trajectory = buildHandDrawTrajectory(text.strokes, count, controls_->amplitudePercent(),
+                                                     false, controls_->startHold(), controls_->endHold(), true);
+            }
+        }
+        points_ = std::move(trajectory.points);
+        pathCount_ = trajectory.pathCount;
     } else {
         return;
     }
+    const bool overPointLimit = points_.isEmpty() && pathCount_ > 0;
     updateTrajectoryPreview();
+    if (!error.isEmpty()) {
+        controls_->setStrokeStatus(error);
+    } else if (overPointLimit) {
+        controls_->setStrokeStatus(mode == 6
+            ? QStringLiteral("点数超过上限，请缩短文字或减少首尾保持")
+            : QStringLiteral("点数超过上限，请减少首尾保持或简化图案"));
+    }
+}
+
+void DrawingPage::startCubePreview()
+{
+    displayedCubePose_ = -1;
+    cubePreviewClock_.start();
+    updateCubePreview();
+}
+
+void DrawingPage::updateCubePreview()
+{
+    if (controls_->drawingMode() != 4 || points_.isEmpty()) {
+        cubePreviewTimer_.stop();
+        return;
+    }
+    constexpr qint64 NanosecondsPerPoint = 1'000'000'000 / GalvoProtocol::PointsPerSecond;
+    constexpr qint64 NanosecondsPerMillisecond = 1'000'000;
+    const int pointCount = int(points_.size());
+    const qint64 duration = pointCount * NanosecondsPerPoint;
+    const qint64 phase = cubePreviewClock_.nsecsElapsed() % duration;
+    const qint64 sample = phase / NanosecondsPerPoint;
+    // Invert poseStart's integer division so pose boundaries match the wire data.
+    const int pose = int(((sample + 1) * cubePoseCount_ - 1) / pointCount);
+    const int nextPose = CubeTrajectory::poseStart(pose + 1, cubePoseCount_, pointCount);
+    if (cubePoseCount_ > 1) {
+        const qint64 remaining = nextPose * NanosecondsPerPoint - phase;
+        cubePreviewTimer_.start(int((remaining + NanosecondsPerMillisecond - 1)
+                                    / NanosecondsPerMillisecond));
+    } else {
+        cubePreviewTimer_.stop();
+    }
+    if (displayedCubePose_ == pose) {
+        return;
+    }
+
+    displayedCubePose_ = pose;
+    const int first = CubeTrajectory::poseStart(pose, cubePoseCount_, pointCount);
+    preview_->setPoints(points_.sliced(first, nextPose - first), true);
+}
+
+void DrawingPage::updatePreviewMetrics()
+{
+    if (controls_->drawingMode() == 4) {
+        pointCount_->setText(QStringLiteral("循环点数  %1").arg(points_.size()));
+        const double fps = points_.isEmpty() ? 0
+            : double(GalvoProtocol::PointsPerSecond) * cubePoseCount_ / points_.size();
+        estimatedFps_->setText(QStringLiteral("估算动画  %1 FPS").arg(fps, 0, 'f', 1));
+        estimatedFps_->setToolTip(QString());
+        return;
+    }
+    const auto count = !points_.isEmpty() ? points_.size() : GalvoProtocol::pointsForFps(controls_->targetFps());
+    const double fps = double(GalvoProtocol::PointsPerSecond) / count;
+    pointCount_->setText(QStringLiteral("每帧点数  %1").arg(count));
+    const bool gated = !points_.isEmpty() && pathCount_ > 1;
+    estimatedFps_->setText((gated ? QStringLiteral("基准帧率  %1 FPS")
+                                 : QStringLiteral("预计帧率  %1 FPS")).arg(fps, 0, 'f', 1));
+    estimatedFps_->setToolTip(gated ? QStringLiteral("未计入逐点出光等待，实际帧率会更低") : QString());
 }
 
 void DrawingPage::updateTrajectoryPreview()
 {
-    if (controls_->drawingMode() == 2) {
+    const int mode = controls_->drawingMode();
+    const bool generated = !points_.isEmpty();
+    if (!generated) {
+        pathCount_ = 0;
+    }
+    const bool gated = pathCount_ > 1;
+    if (gated) {
         preview_->setGatedPoints(points_);
-        controls_->setStrokeStatus(points_.isEmpty()
-            ? QStringLiteral("%1 笔 · 点击生成轨迹").arg(preview_->strokeCount())
-            : QStringLiteral("%1 笔 · %2 点 · 基准 %3 FPS（未计等待）")
-                .arg(preview_->strokeCount()).arg(points_.size())
-                .arg(double(GalvoProtocol::PointsPerSecond) / points_.size(), 0, 'f', 1));
-    } else {
+    } else if (mode != 4 || !generated) {
         preview_->setPoints(points_);
     }
-    scanPathButton_->setEnabled(points_.size() > 1);
+    if (mode == 2 || mode == 6) {
+        controls_->setStrokeDelaysEnabled(!generated || gated);
+        const auto protocol = gated ? QStringLiteral("逐点出光") : QStringLiteral("原坐标协议");
+        if (mode == 2) {
+            controls_->setStrokeStatus(generated
+                ? QStringLiteral("%1 笔 → %2 条连续路径 · %3")
+                    .arg(preview_->strokeCount()).arg(pathCount_).arg(protocol)
+                : QStringLiteral("%1 笔 · 点击生成轨迹").arg(preview_->strokeCount()));
+        } else if (generated) {
+            const int budget = GalvoProtocol::pointsForFps(controls_->targetFps());
+            auto status = QStringLiteral("%1 条路径 · %2").arg(pathCount_).arg(protocol);
+            if (points_.size() > budget) {
+                status += QStringLiteral(" · 字形点数超过目标帧率预算");
+            }
+            controls_->setStrokeStatus(status);
+        } else {
+            controls_->setStrokeStatus(QString());
+        }
+    }
+    updatePreviewMetrics();
+    scanPathButton_->setEnabled(mode != 4 && points_.size() > 1);
     updateDeviceControls();
 }
 
@@ -310,6 +459,7 @@ void DrawingPage::updateDeviceControls()
 {
     const bool connected = controller_.isOpen();
     const bool disconnecting = controller_.isDisconnecting();
+    orientationToolbar_->setEnabled(!disconnecting && !controller_.isStopping());
     ports_->setEnabled(!connected && ports_->count() > 1);
     refresh_->setEnabled(!connected);
     connectButton_->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
