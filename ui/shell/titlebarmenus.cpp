@@ -32,18 +32,11 @@ TitleBarMenus::TitleBarMenus(QWidget* parent)
 
     auto* modeButton = makeMenuButton(QStringLiteral("模式切换"), ElaIconType::LayerGroup, this);
     auto* modeMenu = new ElaMenu(modeButton);
-    auto* modes = new QActionGroup(modeMenu);
-    auto* drawing = modeMenu->addAction(QStringLiteral("画图模式"));
-    auto* aiming = modeMenu->addAction(QStringLiteral("跟瞄模式"));
-    auto* tracking = modeMenu->addAction(QStringLiteral("跟踪模式"));
-    for (auto* mode : {drawing, aiming, tracking}) {
-        mode->setCheckable(true);
-        modes->addAction(mode);
+    const QStringList names{"待机模式","画图模式","跟瞄模式","跟踪模式"};
+    for (int mode : {1,2,3,0}) {
+        auto* action = modeMenu->addAction(names[mode]);
+        connect(action,&QAction::triggered,this,[this,mode]{ emit modeRequested(mode); });
     }
-    drawing->setChecked(true);
-    aiming->setEnabled(false);
-    tracking->setEnabled(false);
-    connect(drawing, &QAction::triggered, this, &TitleBarMenus::drawingModeRequested);
     modeButton->setMenu(modeMenu);
 
     auto* deviceButton = makeMenuButton(QStringLiteral("设备设置"), ElaIconType::Gear, this);

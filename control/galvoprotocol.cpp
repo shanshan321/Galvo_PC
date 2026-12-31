@@ -119,13 +119,18 @@ QByteArray GalvoProtocol::gatedCoordinates(const QVector<Point>& points, quint8 
         appendWord(frame, point.y);
         frame.append(point.laserOn ? char(1) : char(0));
     }
+    appendWord(frame, checksum(QByteArrayView(frame).sliced(2)));
+    return frame;
+}
+
+quint16 GalvoProtocol::checksum(QByteArrayView bytes)
+{
     quint16 crc = 0xFFFF;
-    for (qsizetype i = 2; i < frame.size(); ++i) {
-        crc ^= static_cast<quint16>(static_cast<quint8>(frame[i])) << 8;
+    for (char byte : bytes) {
+        crc ^= static_cast<quint16>(static_cast<quint8>(byte)) << 8;
         for (int bit = 0; bit < 8; ++bit) {
             crc = static_cast<quint16>((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
         }
     }
-    appendWord(frame, crc);
-    return frame;
+    return crc;
 }

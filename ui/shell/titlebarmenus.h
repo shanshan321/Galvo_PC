@@ -11,7 +11,7 @@ public:
     explicit TitleBarMenus(QWidget* parent = nullptr);
 
 Q_SIGNALS:
-    void drawingModeRequested();
+    void modeRequested(int mode);
 };
 
 #endif // GALVO_TITLEBARMENUS_H

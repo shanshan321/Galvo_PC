@@ -17,6 +17,7 @@ struct Point
     bool laserOn = true;
 };
 
+quint16 checksum(QByteArrayView bytes);
 quint16 axisCode(double offset);
 int pointsForFps(int fps);
 QVector<Point> shape(int pattern, int pointCount, int amplitudePercent);

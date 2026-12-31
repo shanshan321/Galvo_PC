@@ -1,4 +1,6 @@
 #include "drawingpage.h"
+#include "ui/tracking/trackingpage.h"
+#include <QStackedWidget>
 #include "drawingcontrols.h"
 #include "trajectorypreview.h"
 #include "scanorientationtoolbar.h"
@@ -52,6 +54,7 @@ QWidget* DrawingPage::createToolbar()
     layout->setSpacing(8);
 
     auto* title = new ElaText(QStringLiteral("画图模式"), 16, toolbar);
+    modeTitle_ = title;
     title->setIsBold(true);
     ports_ = new ElaComboBox(toolbar);
     ports_->setAccessibleName(QStringLiteral("串口"));
@@ -70,7 +73,19 @@ QWidget* DrawingPage::createToolbar()
     layout->addWidget(refresh_);
     layout->addWidget(connectButton_);
     layout->addStretch();
+    auto* query = new ElaPushButton("查询状态",toolbar);
+    layout->addWidget(query);
     layout->addWidget(stop_);
+    stopTracking_ = new ElaPushButton("停止跟踪",toolbar);
+    layout->addWidget(stopTracking_);
+    query->setEnabled(false);
+    connect(query,&QPushButton::clicked,this,[this]{controller_.submit({{ModeProtocol::Status}});});
+    connect(&controller_,&GalvoController::stateChanged,query,[this,query] {
+        query->setEnabled(controller_.isOpen() && !controller_.isBusy());
+    });
+    connect(stopTracking_,&QPushButton::clicked,this,[this]{
+        controller_.submit({{ModeProtocol::Run,QByteArray(1,0)}});
+    });
     return toolbar;
 }
 
@@ -142,7 +157,17 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     controlsScroll->setWidgetResizable(true);
     controlsScroll->setWidget(controls_);
     body->addWidget(controlsScroll);
-    layout->addLayout(body, 1);
+    auto* drawing = new QWidget(this);
+    body->setContentsMargins(0,0,0,0);
+    drawing->setLayout(body);
+    pages_ = new QStackedWidget(this);
+    pages_->addWidget(new ElaText("待机模式",18,this));
+    pages_->addWidget(drawing);
+    pages_->addWidget(new ElaText("跟瞄模式 · 功能预留",18,this));
+    pages_->addWidget(new TrackingPage(controller_,this));
+    layout->addWidget(pages_,1);
+    displayMode(ModeProtocol::Draw);
+    connect(&controller_,&GalvoController::modeConfirmed,this,&DrawingPage::displayMode);
 
     connect(refresh_, &ElaToolButton::clicked, this, &DrawingPage::refreshPorts);
     connect(ports_, &ElaComboBox::currentIndexChanged, this, &DrawingPage::updateDeviceControls);
@@ -150,7 +175,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
         if (controller_.isOpen()) {
             controller_.disconnectPort();
         } else {
-            controller_.openPort(ports_->currentData().toString(), controls_->brightnessPercent());
+            controller_.openPort(ports_->currentData().toString(), controls_->brightnessPercent(), pages_->currentIndex());
         }
     });
     connect(controls_, &DrawingControls::laserRequested, this, [this](bool enabled) {
@@ -213,7 +238,7 @@ DrawingPage::DrawingPage(GalvoController& controller, QWidget* parent)
     manualSender->setInterval(10);
     connect(manualSender, &QTimer::timeout, this, [this] {
         if ((controls_->drawingMode() != 1 && controls_->drawingMode() != 5) || !controller_.isOpen() || controller_.isBusy()
-            || controller_.isStopping() || controller_.isDisconnecting()) return;
+            || !controller_.canDraw() || controller_.isStopping() || controller_.isDisconnecting()) return;
         if (laserPending_ && !desiredLaser_) {
             laserPending_ = false;
             controller_.setLaserEnabled(false);
@@ -464,8 +489,29 @@ void DrawingPage::updateDeviceControls()
     refresh_->setEnabled(!connected);
     connectButton_->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
     connectButton_->setEnabled(!disconnecting && (connected || ports_->currentData().isValid()));
-    stop_->setEnabled(connected && !controller_.isStopping());
+    stopTracking_->setEnabled(connected && controller_.feedback().mode == ModeProtocol::Track && !controller_.isBusy());
+    stop_->setEnabled(connected && controller_.canDraw() && !controller_.isStopping());
     const bool manual = controls_->drawingMode() == 1 || controls_->drawingMode() == 5;
-    controls_->setDeviceState(connected, manual ? controller_.isStopping() || disconnecting : controller_.isBusy(),
+    controls_->setDeviceState(connected && controller_.canDraw(), manual ? controller_.isStopping() || disconnecting : controller_.isBusy(),
                              manual ? desiredLaser_ : controller_.isLaserEnabled(), !manual && !points_.isEmpty());
+}
+
+void DrawingPage::requestMode(int mode)
+{
+    if (!controller_.isOpen()) displayMode(mode);
+    else controller_.submit({{ModeProtocol::Switch,QByteArray(1,char(mode))}});
+}
+
+void DrawingPage::displayMode(int mode)
+{
+    if (mode<ModeProtocol::Idle || mode>ModeProtocol::Track) return;
+    if (mode != ModeProtocol::Draw) {
+        cubePreviewTimer_.stop();
+        positionPending_ = brightnessPending_ = laserPending_ = desiredLaser_ = false;
+    }
+    const QStringList names{"待机模式","画图模式","跟瞄模式","跟踪模式"};
+    modeTitle_->setText(names.value(mode));
+    pages_->setCurrentIndex(mode);
+    stop_->setVisible(mode == ModeProtocol::Draw);
+    stopTracking_->setVisible(mode == ModeProtocol::Track);
 }

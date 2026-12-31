@@ -17,6 +17,8 @@ qt_add_executable(Galvo_PC
     main.cpp
     mainwindow.cpp
     mainwindow.h
+    control/modeprotocol.cpp
+    ui/tracking/trackingpage.cpp
     control/galvocontroller.cpp
     control/galvocontroller.h
     control/cubetrajectory.cpp

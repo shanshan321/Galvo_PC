@@ -32,13 +32,12 @@ MainWindow::MainWindow(QWidget *parent)
     setNavigationBarDisplayMode(ElaNavigationType::Minimal);
 
     setStackSwitchMode(ElaWindowType::None);
-    addCentralWidget(new DrawingPage(*controller_, this));
+    auto* drawing = new DrawingPage(*controller_, this);
+    addCentralWidget(drawing);
     setCurrentStackIndex(DrawingPageIndex);
 
     auto* titleBarMenus = new TitleBarMenus(this);
-    connect(titleBarMenus, &TitleBarMenus::drawingModeRequested, this, [this] {
-        setCurrentStackIndex(DrawingPageIndex);
-    });
+    connect(titleBarMenus, &TitleBarMenus::modeRequested, drawing, &DrawingPage::requestMode);
     setCustomWidget(ElaAppBarType::MiddleArea, titleBarMenus);
 
     auto* bar = new ElaStatusBar(this);

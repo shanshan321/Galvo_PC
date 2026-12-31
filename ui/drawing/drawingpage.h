@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class QStackedWidget;
 class DrawingControls;
 class ElaComboBox;
 class ElaPushButton;
@@ -22,7 +23,12 @@ class DrawingPage : public QWidget
 public:
     explicit DrawingPage(GalvoController& controller, QWidget* parent = nullptr);
 
+    void requestMode(int mode);
 private:
+    void displayMode(int mode);
+    QStackedWidget* pages_;
+    ElaText* modeTitle_;
+    ElaPushButton* stopTracking_;
     QWidget* createToolbar();
     QFrame* createPreviewPanel();
     void refreshPorts();
